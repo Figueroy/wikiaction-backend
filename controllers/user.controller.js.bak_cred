@@ -1,0 +1,639 @@
+const models = require("../models");
+const bcrypt = require("bcrypt");
+const jwt = require("jsonwebtoken");
+const {
+    validateEmail,
+    validateUsername,
+    validatePassword,
+    validateLanguage,
+} = require("../helpers/validationFuncs");
+require("dotenv").config();
+const {
+    sendOTPEmail,
+    sendAccountCreationConfirmationEmail,
+    sendAccountUpdateConfirmationEmail,
+    sendAccountDeletionConfirmationEmail,
+} = require("../helpers/emailService");
+
+async function signUp(req, res) {
+    try {
+        // Extract and normalize user input
+        const {
+            username,
+            email: rawEmail,
+            password: plainTextPwd,
+            language,
+        } = req.body;
+        const email = rawEmail?.toLowerCase(); // normalize email
+
+        if (!username || !email || !plainTextPwd || !language) {
+            return res
+                .status(400)
+                .json({ message: "Missing user information fields" });
+        }
+
+        // Validation functions
+        if (!validateUsername(username)) {
+            return res
+                .status(400)
+                .json({ message: "Username must have at least 2 characters" });
+        }
+
+        if (!validateEmail(email)) {
+            return res
+                .status(400)
+                .json({ message: "Please enter a valid email address" });
+        }
+
+        if (!validatePassword(plainTextPwd)) {
+            return res.status(400).json({
+                message:
+                    "Password must be at least 8 characters long and contain uppercase, lowercase, number, and special character",
+            });
+        }
+
+        if (!validateLanguage(language)) {
+            return res.status(400).json({
+                message: "Wrong input detected for language preference",
+            });
+        }
+
+        // Check for duplicate email and username
+        const existingUser = await models.User.findOne({ where: { email } });
+        if (existingUser) {
+            return res.status(400).json({ message: "Email already in use" });
+        }
+
+        const existingUsername = await models.User.findOne({
+            where: { username },
+        });
+        if (existingUsername) {
+            return res.status(400).json({ message: "Username already taken" });
+        }
+
+        // Hash password
+        const salt = await bcrypt.genSalt(10);
+        const hashedPassword = await bcrypt.hash(plainTextPwd, salt);
+
+        // Create new user
+        const newUser = await models.User.create({
+            username,
+            email, // already normalized
+            password: hashedPassword,
+            language,
+        });
+
+        // Generate JWT with user ID
+        const token = jwt.sign(
+            {
+                id: newUser.id,
+                username: newUser.username,
+                email: newUser.email,
+            },
+            process.env.JWTKEY,
+            { expiresIn: "30d" }
+        );
+
+        // Send confirmation email
+        // await sendAccountCreationConfirmationEmail(
+        //     newUser.email,
+        //     newUser.username,
+        //     newUser.language
+        // );
+
+        return res.status(201).json({
+            message: "User created successfully",
+            user: {
+                id: newUser.id,
+                username: newUser.username,
+                email: newUser.email,
+                language: newUser.language,
+            },
+            token,
+        });
+    } catch (error) {
+        console.log(error);
+        return res
+            .status(500)
+            .json({ message: error.message || "Internal Server Error" });
+    }
+}
+
+async function logIn(req, res) {
+    try {
+        // Extract and normalize user input
+        const { email: rawEmail, password: plainTextPwd } = req.body;
+        const email = rawEmail?.toLowerCase();
+
+        if (!email || !plainTextPwd) {
+            console.log("email or password is missing");
+            return res
+                .status(400)
+                .json({ message: "Missing email or password" });
+        }
+
+        if (!validateEmail(email)) {
+            console.log("Please enter a valid email address");
+            return res
+                .status(400)
+                .json({ message: "Please enter a valid email address" });
+        }
+
+        // Find user in database (email should be stored in lowercase)
+        const user = await models.User.findOne({ where: { email } });
+        if (!user) {
+            console.log("No user found with this email");
+            return res
+                .status(400)
+                .json({ message: "No user found with this email" });
+        }
+
+        // Compare passwords
+        const isMatch = await bcrypt.compare(plainTextPwd, user.password);
+        if (!isMatch) {
+            console.log("Invalid password");
+            return res.status(400).json({ message: "Invalid password" });
+        }
+
+        // Generate JWT with user ID
+        const token = jwt.sign(
+            { id: user.id, username: user.username, email: user.email },
+            process.env.JWTKEY,
+            { expiresIn: "30d" }
+        );
+
+        return res.status(200).json({
+            message: "Login successful",
+            user: { id: user.id, username: user.username, email: user.email },
+            token,
+        });
+    } catch (error) {
+        console.log(error);
+        return res
+            .status(500)
+            .json({ message: error.message || "Internal Server Error" });
+    }
+}
+
+async function returnUserData(req, res) {
+    try {
+        const { id, username, email } = req.user || {};
+
+        // Ensure all required fields are present in decoded token
+        if (!id || !username || !email) {
+            return res.status(400).json({
+                message: "Invalid token: Missing user fields",
+            });
+        }
+
+        // Fetch from DB using all three fields
+        const user = await models.User.findOne({
+            where: {
+                id,
+                username,
+                email,
+            },
+        });
+
+        if (!user) {
+            return res.status(404).json({
+                message: "User not found with matching token data",
+            });
+        }
+
+        // Send user data
+        return res.status(200).json({
+            message: "User data retrieved",
+            user: {
+                id: user.id,
+                username: user.username,
+                email: user.email,
+                language: user.language,
+            },
+        });
+    } catch (error) {
+        return res.status(500).json({
+            message: error.message || "Internal Server Error",
+        });
+    }
+}
+
+async function deleteUser(req, res) {
+    try {
+        // Extract user input
+        const { id, email } = req.body;
+        if (!id || !email) {
+            return res.status(400).json({ message: "Missing id or email" });
+        }
+
+        if (!validateEmail(email)) {
+            return res
+                .status(400)
+                .json({ message: "Please enter a valid email address" });
+        }
+
+        // Find user in database
+        const user = await models.User.findOne({ where: { id, email } });
+        if (!user) {
+            return res
+                .status(400)
+                .json({ message: "No user found with this id and email" });
+        }
+
+        // Find all projects associated with the user
+        const projects = await models.Project.findAll({
+            where: { userId: id },
+            attributes: ["id"], // We only need the project IDs
+        });
+
+        const projectIds = projects.map((project) => project.id);
+
+        // If there are projects, delete related actions and user actions
+        if (projectIds.length > 0) {
+            const actions = await models.Action.findAll({
+                where: { projectId: projectIds },
+                attributes: ["id"],
+            });
+
+            const actionIds = actions.map((action) => action.id);
+
+            if (actionIds.length > 0) {
+                await models.UserAction.destroy({
+                    where: { actionId: actionIds },
+                });
+            }
+
+            await models.Action.destroy({ where: { projectId: projectIds } });
+            await models.Post.destroy({ where: { projectId: projectIds } });
+            await models.Project.destroy({ where: { id: projectIds } });
+        }
+
+        // Delete all UserActions where this user is referenced
+        await models.UserAction.destroy({ where: { userId: id } });
+
+        // Delete all UserPosts where this user is referenced (approvals)
+        await models.UserPost.destroy({ where: { userId: id } });
+
+        // Delete all posts created by this user
+        await models.Post.destroy({ where: { userId: id } });
+
+        // Finally, delete the user
+        try {
+            await user.destroy();
+        } catch (error) {
+            console.error("Error deleting user:", error);
+            return res.status(500).json({ message: "Error deleting user" });
+        }
+        // send an email to this user confirming the deletion of their acct
+        await sendAccountDeletionConfirmationEmail(
+            user.email,
+            user.username,
+            user.language
+        );
+
+        // Return success response
+        return res.status(200).json({
+            message: "User and all related data deleted successfully",
+            deletedUser: { id: user.id, email: user.email },
+            deletedProjectsCount: projectIds.length,
+        });
+    } catch (error) {
+        console.error("Error in deleteUser:", error);
+        return res
+            .status(500)
+            .json({ message: error.message || "Internal Server Error" });
+    }
+}
+
+async function resetUsername(req, res) {
+    try {
+        // Extract user input
+        const { id, email, username } = req.body;
+
+        if (!id || !email || !username) {
+            return res
+                .status(400)
+                .json({ message: "Missing user information fields" });
+        }
+
+        if (!validateUsername(username)) {
+            return res
+                .status(400)
+                .json({ message: "Username must have at least 2 characters" });
+        }
+
+        if (!validateEmail(email)) {
+            return res
+                .status(400)
+                .json({ message: "Please enter a valid email address" });
+        }
+
+        // find by primary key that is Id:
+        const user = await models.User.findOne({ where: { id, email } });
+
+        // Update the user with the new hashed password
+        await user.update({ username: username });
+
+        // find the updated user:
+        const updatedUser = await models.User.findOne({
+            where: { id, email, username },
+        });
+
+        // send email to the user confirming account information update
+        await sendAccountUpdateConfirmationEmail(
+            updatedUser.email,
+            updatedUser.username,
+            updatedUser.language
+        );
+
+        // Generate JWT with user ID
+        const token = jwt.sign(
+            {
+                id: updatedUser.id,
+                username: updatedUser.username,
+                email: updatedUser.email,
+            },
+            process.env.JWTKEY,
+            { expiresIn: "30d" }
+        );
+
+        return res.status(200).json({
+            message: "Username updated successfully",
+            user: {
+                id: updatedUser.id,
+                username: updatedUser.username,
+                email: updatedUser.email,
+            },
+            token,
+        });
+    } catch (error) {
+        return res
+            .status(500)
+            .json({ message: error.message || "Internal Server Error" });
+    }
+}
+async function resetLanguage(req, res) {
+    try {
+        // Extract user input
+        const { id, email, language } = req.body;
+
+        if (!id || !email || !language) {
+            return res
+                .status(400)
+                .json({ message: "Missing user information fields" });
+        }
+
+        if (!validateEmail(email)) {
+            return res
+                .status(400)
+                .json({ message: "Please enter a valid email address" });
+        }
+
+        if (!validateLanguage(language)) {
+            return res.status(400).json({
+                message: "wrong input detected for language prefference",
+            });
+        }
+
+        // find by primary key that is Id:
+        const user = await models.User.findOne({ where: { id, email } });
+
+        // Update the user with the new hashed password
+        await user.update({ language: language });
+
+        // find the updated user:
+        const updatedUser = await models.User.findOne({
+            where: { id, email, language },
+        });
+
+        // send email to the user confirming account information update
+        await sendAccountUpdateConfirmationEmail(
+            updatedUser.email,
+            updatedUser.username,
+            updatedUser.language
+        );
+
+        return res.status(200).json({
+            message: "language updated successfully",
+            user: {
+                id: updatedUser.id,
+                email: updatedUser.email,
+                language: updatedUser.language,
+            },
+        });
+    } catch (error) {
+        return res
+            .status(500)
+            .json({ message: error.message || "Internal Server Error" });
+    }
+}
+
+async function resetPasswordNoOTP(req, res) {
+    try {
+        // Extract user input
+        const { id, email, oldPassword, newPassword } = req.body;
+
+        if (!id || !email || !oldPassword || !newPassword) {
+            return res
+                .status(400)
+                .json({ message: "Missing user information fields" });
+        }
+
+        // find by primary key that is Id:
+        const user = await models.User.findOne({ where: { id, email } });
+
+        // Compare old passwords
+        const isMatch = await bcrypt.compare(oldPassword, user.password);
+        if (!isMatch) {
+            return res.status(400).json({ message: "Invalid old password" });
+        }
+
+        if (!validatePassword(newPassword)) {
+            return res.status(400).json({
+                message:
+                    "Password must be at least 8 characters long and contain uppercase, lowercase, number, and special character",
+            });
+        }
+
+        // Hash new password
+        const salt = await bcrypt.genSalt(10);
+        const newHashedPassword = await bcrypt.hash(newPassword, salt);
+
+        // Update the user with the new hashed password
+        await user.update({ password: newHashedPassword });
+
+        // send email to the user confirming account information update
+        await sendAccountUpdateConfirmationEmail(
+            user.email,
+            user.username,
+            user.language
+        );
+
+        // find the updated user:
+        const updatedUser = await models.User.findOne({
+            where: { id, email },
+        });
+
+        // Generate JWT with user ID
+        const token = jwt.sign(
+            {
+                id: updatedUser.id,
+                username: updatedUser.username,
+                email: updatedUser.email,
+            },
+            process.env.JWTKEY,
+            { expiresIn: "30d" }
+        );
+
+        return res.status(200).json({
+            message: "Password updated successfully",
+            user: {
+                id: updatedUser.id,
+                username: updatedUser.username,
+                email: updatedUser.email,
+            },
+            token,
+        });
+    } catch (error) {
+        return res
+            .status(500)
+            .json({ message: error.message || "Internal Server Error" });
+    }
+}
+
+async function forgotPassword(req, res) {
+    try {
+        const { email } = req.body;
+
+        if (!email || !validateEmail(email)) {
+            return res.status(400).json({ message: "Invalid email format" });
+        }
+
+        // Check if the email exists in the database.
+        const user = await models.User.findOne({ where: { email } });
+
+        if (!user) {
+            return res
+                .status(400)
+                .json({ message: "No user with this email in the Database" });
+        }
+
+        // Now call the helper function to send the OTP to the user via email and
+        // compare it back here;
+        const otp = Math.floor(100000 + Math.random() * 900000).toString();
+        // Also send the user.language attribute here and we're set:
+        const sentOTP = await sendOTPEmail(email, otp, user.language);
+        const expiryTime = new Date(Date.now() + 5 * 60 * 1000);
+        // now update the user with the OTP
+        const updatedRows = await models.User.update(
+            {
+                otp: sentOTP,
+                otpExpiresAt: expiryTime,
+            },
+            { where: { email } }
+        );
+
+        return res.status(200).json({
+            message: "OTP sent to provided email",
+            updatedRows,
+        });
+    } catch (error) {
+        return res.status(500).json({ message: "Internal Server Error" });
+    }
+}
+
+async function checkOTP(req, res) {
+    try {
+        const { email, otp } = req.body;
+
+        // Validate input
+        if (!email || !otp) {
+            return res.status(400).json({ message: "All fields are required" });
+        }
+
+        if (!validateEmail(email)) {
+            return res
+                .status(400)
+                .json({ message: "Please enter a valid email address" });
+        }
+
+        const user = await models.User.findOne({ where: { email } });
+        if (!user || user.otp !== otp) {
+            return res.status(400).json({ message: "Invalid OTP" });
+        }
+
+        // Also check if the OTP has expired
+        if (user.otpExpiresAt && new Date() > user.otpExpiresAt) {
+            return res.status(400).json({ message: "OTP has expired" });
+        }
+
+        return res.status(200).json({ message: "OTP looks legit" });
+    } catch (error) {
+        return res.status(500).json({ message: "Internal Server Error" });
+    }
+}
+
+async function resetPassword(req, res) {
+    try {
+        const { email, otp, newPassword } = req.body;
+
+        // Validate input
+        if (!email || !otp || !newPassword) {
+            return res.status(400).json({ message: "All fields are required" });
+        }
+
+        if (!validateEmail(email)) {
+            return res
+                .status(400)
+                .json({ message: "Please enter a valid email address" });
+        }
+
+        if (!validatePassword(newPassword)) {
+            return res.status(400).json({
+                message:
+                    "Password must be at least 8 characters long and contain uppercase, lowercase, number, and special character",
+            });
+        }
+
+        // Find user in database
+        const user = await models.User.findOne({ where: { email } });
+        if (!user) {
+            return res
+                .status(400)
+                .json({ message: "No user found with this email" });
+        }
+        if (otp !== user.otp) {
+            return res.status(400).json({ message: "Invalid OTP" });
+        }
+        // Hash new password
+        const salt = await bcrypt.genSalt(10);
+        const hashedPassword = await bcrypt.hash(newPassword, salt);
+
+        // Update password
+        await user.update({ password: hashedPassword });
+
+        // send email to the user confirming account information update
+        await sendAccountUpdateConfirmationEmail(
+            user.email,
+            user.username,
+            user.language
+        );
+
+        return res.status(200).json({ message: "Password reset successfully" });
+    } catch (error) {
+        return res.status(500).json({ message: "Internal Server Error" });
+    }
+}
+
+module.exports = {
+    signUp,
+    logIn,
+    returnUserData,
+    deleteUser,
+    resetUsername,
+    resetLanguage,
+    forgotPassword,
+    checkOTP,
+    resetPassword,
+    resetPasswordNoOTP,
+};

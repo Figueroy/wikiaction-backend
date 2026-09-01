@@ -1,0 +1,249 @@
+const express = require("express");
+const router = express.Router();
+const db = require("../models");
+
+const BASE_URL = "https://wikiaction.org";
+const DEFAULT_IMAGE = `${BASE_URL}/og-banner.png`;
+
+/**
+ * GET /meta/project/:id
+ * Pre-rendered HTML with Open Graph tags for social crawlers
+ */
+router.get("/project/:id", async (req, res) => {
+    try {
+        const project = await db.Project.findByPk(req.params.id, {
+            include: [
+                {
+                    model: db.User,
+                    attributes: ["username"],
+                },
+                {
+                    model: db.Action,
+                    attributes: ["id", "title", "peopleNeeded", "peopleThreshold"],
+                },
+            ],
+        });
+
+        if (!project || !project.isPublished) {
+            return res.status(404).send("<html><body><h1>Project not found</h1></body></html>");
+        }
+
+        // Count total engaged users across all actions
+        let totalEngaged = 0;
+        let totalNeeded = 0;
+        if (project.Actions && project.Actions.length > 0) {
+            const actionIds = project.Actions.map(a => a.id);
+            const engagements = await db.UserAction.count({
+                where: { actionId: actionIds },
+            });
+            totalEngaged = engagements;
+            totalNeeded = project.Actions.reduce((sum, a) => sum + (a.peopleNeeded || 0), 0);
+        }
+
+        const title = project.title;
+        const description = (project.description || "").substring(0, 200);
+        const creator = project.User ? project.User.username : "Anonyme";
+        const engagementText = totalEngaged > 0
+            ? ` — ${totalEngaged} engagé(s) sur ${totalNeeded} nécessaire(s)`
+            : "";
+        const ogDescription = `${description}${engagementText}`;
+        const projectUrl = `${BASE_URL}/projets/${project.id}`;
+
+        const html = `<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>${escapeHtml(title)} — Wikiaction</title>
+    <meta name="description" content="${escapeAttr(ogDescription)}">
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="${escapeAttr(title)}">
+    <meta property="og:description" content="${escapeAttr(ogDescription)}">
+    <meta property="og:url" content="${projectUrl}">
+    <meta property="og:image" content="${DEFAULT_IMAGE}">
+    <meta property="og:site_name" content="Wikiaction">
+    <meta property="og:locale" content="fr_FR">
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="${escapeAttr(title)}">
+    <meta name="twitter:description" content="${escapeAttr(ogDescription)}">
+    <meta name="twitter:image" content="${DEFAULT_IMAGE}">
+
+    <!-- JSON-LD Structured Data -->
+    <script type="application/ld+json">
+    ${JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "Project",
+        "name": title,
+        "description": project.description || "",
+        "url": projectUrl,
+        "image": DEFAULT_IMAGE,
+        "creator": {
+            "@type": "Person",
+            "name": creator,
+        },
+        "dateCreated": project.createdAt,
+        "location": project.location || "",
+    }, null, 2)}
+    </script>
+
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 2em auto; padding: 0 1em; color: #333; }
+        h1 { color: #1a1a2e; }
+        .meta { color: #666; font-size: 0.9em; }
+        .engage-bar { background: #f0f0f0; border-radius: 8px; padding: 1em; margin-top: 1em; }
+        .bar { background: #e0e0e0; border-radius: 4px; height: 8px; margin-top: 0.5em; overflow: hidden; }
+        .bar-fill { background: #c8a951; height: 100%; border-radius: 4px; }
+    </style>
+</head>
+<body>
+    <h1>${escapeHtml(title)}</h1>
+    <p class="meta">Par ${escapeHtml(creator)}${project.location ? " — " + escapeHtml(project.location) : ""}</p>
+    <p>${escapeHtml(project.description || "")}</p>
+    ${totalNeeded > 0 ? `
+    <div class="engage-bar">
+        <strong>${totalEngaged}</strong> engagé(s) sur <strong>${totalNeeded}</strong>
+        <div class="bar"><div class="bar-fill" style="width: ${Math.min(100, Math.round(totalEngaged / totalNeeded * 100))}%"></div></div>
+    </div>` : ""}
+    <p><a href="${projectUrl}">Voir le projet sur Wikiaction →</a></p>
+</body>
+</html>`;
+
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.send(html);
+    } catch (err) {
+        console.error("Meta project error:", err);
+        res.status(500).send("<html><body><h1>Error</h1></body></html>");
+    }
+});
+
+/**
+ * GET /meta/home
+ * Pre-rendered HTML for the homepage (social sharing of wikiaction.org)
+ */
+router.get("/home", async (req, res) => {
+    try {
+        const projectCount = await db.Project.count({ where: { isPublished: true } });
+
+        const title = "Wikiaction — Plateforme d'actions collectives";
+        const description = `Rejoignez ${projectCount} projets d'action collective. Engagez-vous concrètement pour transformer votre communauté.`;
+
+        const html = `<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>${escapeHtml(title)}</title>
+    <meta name="description" content="${escapeAttr(description)}">
+
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="${escapeAttr(title)}">
+    <meta property="og:description" content="${escapeAttr(description)}">
+    <meta property="og:url" content="${BASE_URL}">
+    <meta property="og:image" content="${DEFAULT_IMAGE}">
+    <meta property="og:site_name" content="Wikiaction">
+    <meta property="og:locale" content="fr_FR">
+
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="${escapeAttr(title)}">
+    <meta name="twitter:description" content="${escapeAttr(description)}">
+    <meta name="twitter:image" content="${DEFAULT_IMAGE}">
+
+    <script type="application/ld+json">
+    ${JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "Organization",
+        "name": "Wikiaction",
+        "url": BASE_URL,
+        "description": description,
+        "logo": DEFAULT_IMAGE,
+    })}
+    </script>
+</head>
+<body>
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeAttr(description)}</p>
+    <p><a href="${BASE_URL}">Découvrir les projets →</a></p>
+</body>
+</html>`;
+
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.send(html);
+    } catch (err) {
+        console.error("Meta home error:", err);
+        res.status(500).send("<html><body><h1>Error</h1></body></html>");
+    }
+});
+
+/**
+ * GET /meta/sitemap.xml
+ * Dynamic sitemap listing all published projects
+ */
+router.get("/sitemap.xml", async (req, res) => {
+    try {
+        const projects = await db.Project.findAll({
+            where: { isPublished: true },
+            attributes: ["id", "updatedAt"],
+            order: [["updatedAt", "DESC"]],
+        });
+
+        const urls = projects.map(p => `  <url>
+    <loc>${BASE_URL}/projets/${p.id}</loc>
+    <lastmod>${p.updatedAt ? p.updatedAt.toISOString().split("T")[0] : ""}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>`).join("\n");
+
+        const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${BASE_URL}</loc>
+    <changefreq>daily</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>${BASE_URL}/projets</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.9</priority>
+  </url>
+${urls}
+</urlset>`;
+
+        res.setHeader("Content-Type", "application/xml; charset=utf-8");
+        res.send(xml);
+    } catch (err) {
+        console.error("Sitemap error:", err);
+        res.status(500).send("Error generating sitemap");
+    }
+});
+
+/**
+ * GET /meta/robots.txt
+ */
+router.get("/robots.txt", (req, res) => {
+    const robots = `User-agent: *
+Allow: /
+Disallow: /user/
+Disallow: /userAction/
+Disallow: /comments/
+Disallow: /message/
+Disallow: /cronjob/
+
+Sitemap: ${BASE_URL}/sitemap.xml
+`;
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.send(robots);
+});
+
+function escapeHtml(str) {
+    if (!str) return "";
+    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function escapeAttr(str) {
+    if (!str) return "";
+    return str.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+module.exports = router;

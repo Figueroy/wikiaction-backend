@@ -1,0 +1,401 @@
+require("dotenv").config();
+const SibApiV3Sdk = require("sib-api-v3-sdk");
+SibApiV3Sdk.ApiClient.instance.authentications["api-key"].apiKey =
+    process.env.BREVO_API_KEY;
+
+const apiInstance = new SibApiV3Sdk.TransactionalEmailsApi();
+
+const BASE_URL = "https://wikiaction.org";
+
+// ═══════════════════════════════════════
+// Language helper — 5 languages
+// ═══════════════════════════════════════
+function i18n(lang) {
+    const translations = {
+        fr: {
+            hello: "Bonjour",
+            team: "L\'equipe Wikiaction",
+            thanks: "Merci pour votre initiative,",
+            projectCreated: "Votre projet",
+            createdSuccess: "a ete cree avec succes sur Wikiaction.",
+            canAddActions: "Vous pouvez maintenant ajouter des actions et inviter d\'autres participants.",
+            viewProject: "Voir mon projet",
+            subjectCreated: "Votre projet a ete cree",
+            projectUpdated: "Le projet",
+            updatedBody: "a ete mis a jour.",
+            reviewChanges: "Nous vous invitons a consulter les changements si necessaire.",
+            subjectUpdated: "Un projet a ete mis a jour",
+            actionCreated: "Votre action",
+            actionSuccess: "a ete creee avec succes sur Wikiaction.",
+            canInvite: "Vous pouvez maintenant inviter d\'autres participants a signer votre action.",
+            viewAction: "Voir les details de l\'action",
+            subjectActionCreated: "Votre action a ete creee",
+            confirmActions: "Confirmer mes actions",
+            reminderTitle: "Rappel: confirmez vos actions",
+            reminderIntro: "Vous vous etes engage sur le projet",
+            reminderBody: "mais vous n\'avez pas encore confirme la realisation de vos actions :",
+            reminderAsk: "Le createur du projet souhaite savoir si vous avez pu les realiser. Votre confirmation est importante pour mesurer l\'impact collectif !",
+            reminderNote: "Si vous ne les avez pas encore realisees, pas de souci - vous pourrez confirmer plus tard depuis votre tableau de bord.",
+            subjectReminder: "Rappel: confirmez vos actions",
+        },
+        en: {
+            hello: "Hello",
+            team: "The Wikiaction Team",
+            thanks: "Thank you for taking initiative,",
+            projectCreated: "Your project",
+            createdSuccess: "has been successfully created on Wikiaction.",
+            canAddActions: "You can now add actions and invite others to join.",
+            viewProject: "View My Project",
+            subjectCreated: "Your project has been created",
+            projectUpdated: "The project",
+            updatedBody: "has been updated.",
+            reviewChanges: "Please review the changes if needed.",
+            subjectUpdated: "A project in your account has been updated",
+            actionCreated: "Your action",
+            actionSuccess: "has been successfully created on Wikiaction.",
+            canInvite: "You can now invite others to sign your action.",
+            viewAction: "View Action Details",
+            subjectActionCreated: "Your action has been created",
+            confirmActions: "Confirm my actions",
+            reminderTitle: "Reminder: confirm your actions",
+            reminderIntro: "You committed to the project",
+            reminderBody: "but haven\'t confirmed completing your actions yet:",
+            reminderAsk: "The project creator would like to know if you\'ve been able to complete them. Your confirmation helps measure our collective impact!",
+            reminderNote: "If you haven\'t completed them yet, no worries - you can confirm later from your dashboard.",
+            subjectReminder: "Reminder: confirm your actions",
+        },
+        es: {
+            hello: "Hola",
+            team: "El equipo Wikiaction",
+            thanks: "Gracias por tu iniciativa,",
+            projectCreated: "Tu proyecto",
+            createdSuccess: "ha sido creado exitosamente en Wikiaction.",
+            canAddActions: "Ahora puedes agregar acciones e invitar a otros participantes.",
+            viewProject: "Ver mi proyecto",
+            subjectCreated: "Tu proyecto ha sido creado",
+            projectUpdated: "El proyecto",
+            updatedBody: "ha sido actualizado.",
+            reviewChanges: "Te invitamos a revisar los cambios si es necesario.",
+            subjectUpdated: "Un proyecto ha sido actualizado",
+            actionCreated: "Tu accion",
+            actionSuccess: "ha sido creada exitosamente en Wikiaction.",
+            canInvite: "Ahora puedes invitar a otros a firmar tu accion.",
+            viewAction: "Ver detalles de la accion",
+            subjectActionCreated: "Tu accion ha sido creada",
+            confirmActions: "Confirmar mis acciones",
+            reminderTitle: "Recordatorio: confirma tus acciones",
+            reminderIntro: "Te comprometiste con el proyecto",
+            reminderBody: "pero aun no has confirmado la realizacion de tus acciones:",
+            reminderAsk: "El creador del proyecto quiere saber si pudiste completarlas. Tu confirmacion ayuda a medir nuestro impacto colectivo!",
+            reminderNote: "Si aun no las has completado, no te preocupes - puedes confirmar mas tarde desde tu panel.",
+            subjectReminder: "Recordatorio: confirma tus acciones",
+        },
+        it: {
+            hello: "Ciao",
+            team: "Il team Wikiaction",
+            thanks: "Grazie per la tua iniziativa,",
+            projectCreated: "Il tuo progetto",
+            createdSuccess: "e stato creato con successo su Wikiaction.",
+            canAddActions: "Ora puoi aggiungere azioni e invitare altri partecipanti.",
+            viewProject: "Vedi il mio progetto",
+            subjectCreated: "Il tuo progetto e stato creato",
+            projectUpdated: "Il progetto",
+            updatedBody: "e stato aggiornato.",
+            reviewChanges: "Ti invitiamo a rivedere le modifiche se necessario.",
+            subjectUpdated: "Un progetto e stato aggiornato",
+            actionCreated: "La tua azione",
+            actionSuccess: "e stata creata con successo su Wikiaction.",
+            canInvite: "Ora puoi invitare altri a firmare la tua azione.",
+            viewAction: "Vedi dettagli dell\'azione",
+            subjectActionCreated: "La tua azione e stata creata",
+            confirmActions: "Conferma le mie azioni",
+            reminderTitle: "Promemoria: conferma le tue azioni",
+            reminderIntro: "Ti sei impegnato nel progetto",
+            reminderBody: "ma non hai ancora confermato la realizzazione delle tue azioni:",
+            reminderAsk: "Il creatore del progetto vorrebbe sapere se sei riuscito a completarle. La tua conferma aiuta a misurare il nostro impatto collettivo!",
+            reminderNote: "Se non le hai ancora completate, non preoccuparti - puoi confermare piu tardi dal tuo pannello.",
+            subjectReminder: "Promemoria: conferma le tue azioni",
+        },
+        hi: {
+            hello: "Namaste",
+            team: "Wikiaction Team",
+            thanks: "Aapki pahal ke liye dhanyavad,",
+            projectCreated: "Aapki pariyojana",
+            createdSuccess: "Wikiaction par safaltapoorvak banaee gayi hai.",
+            canAddActions: "Ab aap actions jod sakte hain aur anya pratibhagiyon ko aamantrit kar sakte hain.",
+            viewProject: "Meri pariyojana dekhen",
+            subjectCreated: "Aapki pariyojana banaee gayi hai",
+            projectUpdated: "Pariyojana",
+            updatedBody: "update ki gayi hai.",
+            reviewChanges: "Kripya avashyak hone par parivartanon ki samiksha karen.",
+            subjectUpdated: "Ek pariyojana update ki gayi hai",
+            actionCreated: "Aapka action",
+            actionSuccess: "Wikiaction par safaltapoorvak banaaya gaya hai.",
+            canInvite: "Ab aap anya logon ko aapne action par sign karne ke liye aamantrit kar sakte hain.",
+            viewAction: "Action vivaran dekhen",
+            subjectActionCreated: "Aapka action banaaya gaya hai",
+            confirmActions: "Mere actions confirm karen",
+            reminderTitle: "Reminder: apne actions confirm karen",
+            reminderIntro: "Aapne pariyojana ke liye pratibaddh kiya tha",
+            reminderBody: "lekin abhi tak apne actions ki puri hone ki pushti nahin ki hai:",
+            reminderAsk: "Pariyojana nirmata janna chahta hai ki kya aap unhe pura kar sake hain. Aapki pushti hamare samuhik prabhav ko mapne mein madad karti hai!",
+            reminderNote: "Agar aapne abhi tak unhe pura nahin kiya hai, chinta na karen - aap baad mein apne dashboard se confirm kar sakte hain.",
+            subjectReminder: "Reminder: apne actions confirm karen",
+        },
+    };
+    return translations[lang] || translations.fr;
+}
+
+function buildEmailHtml(t, bodyLines, ctaLabel, ctaUrl) {
+    var html = '<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:20px;border:1px solid #ddd;border-radius:10px;background:#f9f9f9">';
+    html += '<h2 style="text-align:center;color:#DDA965">Wikiaction</h2>';
+    html += '<p style="font-size:16px;color:#333">' + t.hello + ',</p>';
+    bodyLines.forEach(function(line) {
+        html += '<p style="font-size:14px;color:#333">' + line + '</p>';
+    });
+    if (ctaLabel && ctaUrl) {
+        html += '<p style="text-align:center;margin:20px 0"><a href="' + ctaUrl + '" style="display:inline-block;background:#DDA965;color:white;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold">' + ctaLabel + '</a></p>';
+    }
+    html += '<p style="font-size:14px;color:#333;margin-top:30px">' + t.thanks + '<br>' + t.team + '</p>';
+    html += '</div>';
+    return html;
+}
+
+async function sendEmail(params) {
+    if (!apiInstance) {
+        console.log("[EMAIL] No Brevo API key - skipping:", params.to?.[0]?.email);
+        return;
+    }
+    try {
+        await apiInstance.sendTransacEmail(params);
+    } catch (e) {
+        console.log("[EMAIL] Send failed:", e.message);
+    }
+}
+
+// ═══════════════════════════════════════
+// OTP
+// ═══════════════════════════════════════
+async function sendOTPEmail(email, otp, language) {
+    const t = i18n(language);
+    const subject = language === 'fr' ? "Votre code OTP Wikiaction" : (language === 'es' ? "Tu codigo OTP Wikiaction" : (language === 'it' ? "Il tuo codice OTP Wikiaction" : (language === 'hi' ? "Aapka Wikiaction OTP code" : "Your Wikiaction OTP Code")));
+    const htmlContent = buildEmailHtml(t, [
+        language === 'fr' ? 'Votre code de verification a usage unique (OTP) est :' :
+        language === 'es' ? 'Tu codigo de verificacion de un solo uso (OTP) es:' :
+        language === 'it' ? 'Il tuo codice di verifica monouso (OTP) e:' :
+        language === 'hi' ? 'Aapka ek-baar upayog password (OTP) hai:' :
+        'Your One-Time Password (OTP) is:',
+        '<span style="font-size:24px;color:#DDA965;font-weight:bold">' + otp + '</span>',
+    ], null, null);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject, htmlContent });
+    return otp;
+}
+
+// ═══════════════════════════════════════
+// Account creation/update/deletion
+// ═══════════════════════════════════════
+async function sendAccountCreationConfirmationEmail(email, username, language) {
+    const t = i18n(language);
+    const subject = language === 'fr' ? 'Bienvenue sur Wikiaction' : language === 'es' ? 'Bienvenido a Wikiaction' : language === 'it' ? 'Benvenuto su Wikiaction' : language === 'hi' ? 'Wikiaction mein aapka swagat hai' : 'Welcome to Wikiaction';
+    const htmlContent = buildEmailHtml(t, [
+        language === 'fr' ? 'Votre compte <strong>' + username + '</strong> a ete cree avec succes.' :
+        language === 'es' ? 'Tu cuenta <strong>' + username + '</strong> ha sido creada exitosamente.' :
+        language === 'it' ? 'Il tuo account <strong>' + username + '</strong> e stato creato con successo.' :
+        language === 'hi' ? 'Aapka account <strong>' + username + '</strong> safaltapoorvak banaaya gaya hai.' :
+        'Your account <strong>' + username + '</strong> has been successfully created.',
+    ], null, null);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject, htmlContent });
+}
+
+async function sendAccountUpdateConfirmationEmail(email, username, language) {
+    const t = i18n(language);
+    const subject = language === 'fr' ? 'Votre compte a ete mis a jour' : language === 'es' ? 'Tu cuenta ha sido actualizada' : language === 'it' ? 'Il tuo account e stato aggiornato' : language === 'hi' ? 'Aapka account update kiya gaya hai' : 'Your account has been updated';
+    const htmlContent = buildEmailHtml(t, [
+        language === 'fr' ? 'Les informations de votre compte ont ete mises a jour.' :
+        language === 'es' ? 'La informacion de tu cuenta ha sido actualizada.' :
+        language === 'it' ? 'Le informazioni del tuo account sono state aggiornate.' :
+        language === 'hi' ? 'Aapke account ki jaankari update ki gayi hai.' :
+        'Your account information has been updated.',
+    ], null, null);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject, htmlContent });
+}
+
+async function sendAccountDeletionConfirmationEmail(email, username, language) {
+    const t = i18n(language);
+    const subject = language === 'fr' ? 'Suppression de votre compte' : language === 'es' ? 'Eliminacion de tu cuenta' : language === 'it' ? 'Eliminazione del tuo account' : language === 'hi' ? 'Aapke account ka deletion' : 'Account deletion';
+    const htmlContent = buildEmailHtml(t, [
+        language === 'fr' ? 'Votre compte <strong>' + username + '</strong> a ete supprime.' :
+        language === 'es' ? 'Tu cuenta <strong>' + username + '</strong> ha sido eliminada.' :
+        language === 'it' ? 'Il tuo account <strong>' + username + '</strong> e stato eliminato.' :
+        language === 'hi' ? 'Aapka account <strong>' + username + '</strong> delete kar diya gaya hai.' :
+        'Your account <strong>' + username + '</strong> has been deleted.',
+    ], null, null);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject, htmlContent });
+}
+
+// ═══════════════════════════════════════
+// Project creation / update
+// ═══════════════════════════════════════
+async function sendProjectCreationEmail(email, username, projectName, language, projectId) {
+    const t = i18n(language);
+    const url = BASE_URL + '/projets/' + projectId;
+    const htmlContent = buildEmailHtml(t, [
+        t.projectCreated + ' <strong>' + projectName + '</strong> ' + t.createdSuccess,
+        t.canAddActions,
+    ], t.viewProject, url);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: t.subjectCreated + ' — ' + projectName, htmlContent });
+}
+
+async function sendProjectUpdateEmail(email, username, projectName, language, projectId) {
+    const t = i18n(language);
+    const url = BASE_URL + '/projets/' + projectId;
+    const htmlContent = buildEmailHtml(t, [
+        t.projectUpdated + ' <strong>' + projectName + '</strong> ' + t.updatedBody,
+        t.reviewChanges,
+    ], t.viewProject, url);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: t.subjectUpdated + ' — ' + projectName, htmlContent });
+}
+
+// ═══════════════════════════════════════
+// Action creation / update
+// ═══════════════════════════════════════
+async function sendActionCreationEmail(email, username, actionName, language, projectId) {
+    const t = i18n(language);
+    const url = BASE_URL + '/projets/' + projectId;
+    const htmlContent = buildEmailHtml(t, [
+        t.actionCreated + ' <strong>' + actionName + '</strong> ' + t.actionSuccess,
+        t.canInvite,
+    ], t.viewAction, url);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: t.subjectActionCreated + ' — ' + actionName, htmlContent });
+}
+
+async function sendActionUpdateEmail(email, username, actionName, language, projectId) {
+    const t = i18n(language);
+    const url = BASE_URL + '/projets/' + projectId;
+    const htmlContent = buildEmailHtml(t, [
+        (language === 'fr' ? "L'action" : language === 'es' ? "La accion" : language === 'it' ? "L'azione" : language === 'hi' ? "Action" : "The action") +
+        ' <strong>' + actionName + '</strong> ' + t.updatedBody,
+        t.reviewChanges,
+    ], t.viewAction, url);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: t.subjectUpdated + ' — ' + actionName, htmlContent });
+}
+
+// ═══════════════════════════════════════
+// Action alert (to subscribers)
+// ═══════════════════════════════════════
+async function sendActionAlertEmail(email, username, actionName, language, projectId) {
+    const t = i18n(language);
+    const url = BASE_URL + '/projets/' + projectId;
+    const htmlContent = buildEmailHtml(t, [
+        (language === 'fr' ? "L'action" : language === 'es' ? "La accion" : language === 'it' ? "L'azione" : language === 'hi' ? "Action" : "The action") +
+        ' <strong>' + actionName + '</strong> ' + (language === 'fr' ? "a atteint son seuil !" : language === 'es' ? "ha alcanzado su umbral!" : language === 'it' ? "ha raggiunto la sua soglia!" : language === 'hi' ? "apni seema tak pahunch gaya hai!" : "has reached its threshold!"),
+        t.canAddActions,
+    ], t.viewAction, url);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: (language === 'fr' ? "Seuil atteint" : language === 'es' ? "Umbral alcanzado" : language === 'it' ? "Soglia raggiunta" : language === 'hi' ? "Seema prapt" : "Threshold reached") + ' — ' + actionName, htmlContent });
+}
+
+// ═══════════════════════════════════════
+// Deletion
+// ═══════════════════════════════════════
+async function sendDeletionEmail(email, username, projectName, isProject, language) {
+    const t = i18n(language);
+    const subject = (language === 'fr' ? "Supprime" : language === 'es' ? "Eliminado" : language === 'it' ? "Eliminato" : language === 'hi' ? "Delete kiya gaya" : "Deleted") + ' — ' + projectName;
+    const htmlContent = buildEmailHtml(t, [
+        (isProject ? t.projectCreated : t.actionCreated) + ' <strong>' + projectName + '</strong> ' +
+        (language === 'fr' ? "a ete supprime." : language === 'es' ? "ha sido eliminado." : language === 'it' ? "e stato eliminato." : language === 'hi' ? "delete kar diya gaya hai." : "has been deleted."),
+    ], null, null);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject, htmlContent });
+}
+
+// ═══════════════════════════════════════
+// Sign confirmation
+// ═══════════════════════════════════════
+async function sendActionSignConfirmationEmail(email, username, actionName, language, projectId) {
+    const t = i18n(language);
+    const url = BASE_URL + '/projets/' + projectId;
+    const htmlContent = buildEmailHtml(t, [
+        (language === 'fr' ? "Vous vous etes engage sur l'action" : language === 'es' ? "Te has comprometido con la accion" : language === 'it' ? "Ti sei impegnato nell'azione" : language === 'hi' ? "Aapne action par sign kiya hai" : "You have committed to the action") +
+        ' <strong>' + actionName + '</strong>.',
+    ], t.viewAction, url);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: (language === 'fr' ? "Engagement confirme" : language === 'es' ? "Compromiso confirmado" : language === 'it' ? "Impegno confermato" : language === 'hi' ? "Pratibaddhata confirm" : "Commitment confirmed") + ' — ' + actionName, htmlContent });
+}
+
+// ═══════════════════════════════════════
+// Threshold notification
+// ═══════════════════════════════════════
+async function sendThresholdNotificationEmail(email, username, projectName, language, projectId) {
+    const t = i18n(language);
+    const url = BASE_URL + '/projets/' + projectId;
+    const htmlContent = buildEmailHtml(t, [
+        t.projectCreated + ' <strong>' + projectName + '</strong> ' +
+        (language === 'fr' ? "a atteint son seuil de mobilisation !" : language === 'es' ? "ha alcanzado su umbral de movilizacion!" : language === 'it' ? "ha raggiunto la sua soglia di mobilitazione!" : language === 'hi' ? "apni mobilization seema tak pahunch gaya hai!" : "has reached its mobilization threshold!"),
+    ], t.viewProject, url);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: (language === 'fr' ? "Seuil atteint" : language === 'es' ? "Umbral alcanzado" : language === 'it' ? "Soglia raggiunta" : language === 'hi' ? "Seema prapt" : "Threshold reached") + ' — ' + projectName, htmlContent });
+}
+
+// ═══════════════════════════════════════
+// Action reminder (from cron)
+// ═══════════════════════════════════════
+async function sendActionReminderEmail(email, username, actionName, language, projectId) {
+    const t = i18n(language);
+    const url = BASE_URL + '/projets/' + projectId;
+    const htmlContent = buildEmailHtml(t, [
+        (language === 'fr' ? "Rappel: l'action" : language === 'es' ? "Recordatorio: la accion" : language === 'it' ? "Promemoria: l'azione" : language === 'hi' ? "Reminder: action" : "Reminder: the action") +
+        ' <strong>' + actionName + '</strong> ' +
+        (language === 'fr' ? "attend votre realisation." : language === 'es' ? "espera tu realizacion." : language === 'it' ? "aspetta la tua realizzazione." : language === 'hi' ? "aapke poora karne ka intezaar kar raha hai." : "awaits your completion."),
+    ], t.viewAction, url);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: (language === 'fr' ? "Rappel" : language === 'es' ? "Recordatorio" : language === 'it' ? "Promemoria" : language === 'hi' ? "Reminder" : "Reminder") + ' — ' + actionName, htmlContent });
+}
+
+// ═══════════════════════════════════════
+// Realization reminder (owner -> signers)
+// ═══════════════════════════════════════
+async function sendRealizationReminderEmail(email, username, projectTitle, actionTitles, language, projectId) {
+    const t = i18n(language);
+    const url = BASE_URL + '/projets/' + projectId;
+    const actionList = '<ul style="margin:10px 0;padding-left:20px">' + actionTitles.map(function(x) { return '<li>' + x + '</li>'; }).join('') + '</ul>';
+    const htmlContent = buildEmailHtml(t, [
+        t.reminderIntro + ' <strong>' + projectTitle + '</strong>, ' + t.reminderBody,
+        actionList,
+        t.reminderAsk,
+        '<span style="font-size:12px;color:#999">' + t.reminderNote + '</span>',
+    ], t.confirmActions, url);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: t.subjectReminder + ' — ' + projectTitle, htmlContent });
+}
+
+module.exports = {
+    sendOTPEmail,
+    sendAccountCreationConfirmationEmail,
+    sendAccountUpdateConfirmationEmail,
+    sendAccountDeletionConfirmationEmail,
+    sendProjectCreationEmail,
+    sendActionCreationEmail,
+    sendProjectUpdateEmail,
+    sendActionUpdateEmail,
+    sendActionAlertEmail,
+    sendDeletionEmail,
+    sendActionSignConfirmationEmail,
+    sendThresholdNotificationEmail,
+    sendActionReminderEmail,
+    sendRealizationReminderEmail,
+};
+
+// Detect language from project title
+function detectProjectLanguage(title) {
+    if (!title) return 'fr';
+    const t = title.toLowerCase();
+    
+    // Spanish indicators
+    if (/corredores|hospitalidad|libre|español|hispanófono/.test(t)) return 'es';
+    
+    // Italian indicators
+    if (/rete|ospitalità|corridoi|italofoni/.test(t)) return 'it';
+    
+    // English indicators
+    if (/free|open|community|network|worldwide|global|library|knowledge|ocean|rescue|climate|observatory|seed|bank|living|archives|biodiversity|shield|mental|health|support|dating|carpooling|film|ai|gpu|nextcloud|couchsurfing/.test(t)) return 'en';
+    
+    // Default to French
+    return 'fr';
+}
+
+module.exports.detectProjectLanguage = detectProjectLanguage;

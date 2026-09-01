@@ -1,0 +1,893 @@
+const { v4: uuidv4 } = require("uuid");
+const models = require("../models");
+const { is } = require("sequelize/lib/operators");
+const {
+    sendProjectCreationEmail,
+    sendProjectUpdateEmail,
+    sendDeletionEmail,
+    detectProjectLanguage,
+} = require("../helpers/emailService");
+
+const validateEmail = (email) => /^[\s@]+@[\s@]+\.[\s@]+$/.test(email);
+
+async function createProject(req, res) {
+    try {
+        const { title, description, solution, mobilization, start, end, scope, collection, location, labels, parentProjectId, solutionPercent, translations } = req.body;
+        const { user: userDataToken } = req;
+        const user = await models.User.findOne({ where: { email: userDataToken.email } });
+        if (!user || !user.id || !user.username || !user.email || !user.language)
+            return res.status(400).json({ message: "User information is missing" });
+        if (!title || !description || !solution || !mobilization)
+            return res.status(400).json({ message: "All fields are required" });
+        if (start && end) {
+            const startDate = new Date(start);
+            const endDate = new Date(end);
+            if (isNaN(startDate) || isNaN(endDate) || startDate > endDate)
+                return res.status(400).json({ message: "Invalid start or end date" });
+        }
+        const existingProject = await models.Project.findOne({
+            where: { title, userId: user.id, email: user.email, description, solution, mobilization, start: start || null, end: end || null }
+        });
+        if (existingProject)
+            return res.status(400).json({ message: "This exact project already exists" });
+        const project = await models.Project.create({
+            id: uuidv4(), title, email: user.email, description, solution, mobilization,
+            start, end, isLaunched: false, userId: user.id, scope: scope || 'local', collection: collection || null, location: location || null, labels: labels || [], parentProjectId: parentProjectId || null, solutionPercent: solutionPercent || null, translations: req.body.translations || {}
+        });
+        
+        // Create actions if provided
+        const actions = req.body.actions || [];
+        if (actions.length > 0) {
+            const actionRecords = actions.map(a => ({
+                id: uuidv4(), projectId: project.id, title: a.title,
+                contains: a.contains || a.desc || a.description || '',
+                peopleNeeded: a.peopleNeeded || a.seuil || 1,
+                peopleThreshold: String(a.peopleNeeded || a.seuil || 1),
+                actionType: a.actionType || 'one-time',
+                actionDays: a.actionDays ? (function() {
+                    const dayMap = {mon:1,tue:2,wed:3,thu:4,fri:5,sat:6,sun:7};
+                    const raw = typeof a.actionDays === 'string' ? a.actionDays.split(',').filter(Boolean) : a.actionDays;
+                    return raw.map(d => dayMap[d] || parseInt(d) || 0).filter(d => d > 0);
+                })() : [],
+                start: a.start || start || null,
+                end: a.end || end || null,
+                actB4Threshold: a.actB4Threshold || '0',
+                actionDependance: a.actionDependance || '0',
+                    actionLocation: a.actionLocation || 'online',
+                    actionAddress: a.actionAddress || null,
+                allowExtraSigners: a.allowExtraSigners || false,
+                tags: a.tags || [],
+                isPaid: a.isPaid || false,
+                payDescription: a.payDescription || null,
+                skills: a.skills || [],
+                engagementUnit: a.engagementUnit || null,
+                maxPerPerson: a.maxPerPerson || null,
+                translations: a.translations || {}
+            }));
+            await models.Action.bulkCreate(actionRecords);
+            
+            // Resolve action dependencies: convert indices to dep:UUID format
+            for (let i = 0; i < actions.length; i++) {
+                const a = actions[i];
+                if (a.actionDependance === '1' && a.actionDependanceIds && a.actionDependanceIds.length > 0) {
+                    const depIdx = parseInt(a.actionDependanceIds[0]);
+                    if (depIdx >= 0 && depIdx < actionRecords.length && depIdx !== i) {
+                        await models.Action.update(
+                            { actionDependance: 'dep:' + actionRecords[depIdx].id },
+                            { where: { id: actionRecords[i].id } }
+                        );
+                    }
+                }
+            }
+        }
+        
+        await sendProjectCreationEmail(user.email, user.username, project.title, detectProjectLanguage(project.title), project.id);
+        return res.status(201).json({ message: "Project created successfully", project });
+    } catch (error) { return res.status(500).json({ message: error.message }); }
+}
+
+async function readAllProjects(req, res) {
+    try {
+        const userId = req.query.userId ? parseInt(req.query.userId) : null;
+        const allProjects = await models.Project.findAll({
+            where: { isPublished: true },
+            order: [['createdAt', 'DESC']],
+            include: [{
+                model: models.Action,
+                attributes: ["id", "peopleNeeded", "actionLocation", "actionAddress", "tags", "isPaid", "payDescription", "translations", "skills"],
+                include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username"] }] }]
+            }, {
+                model: models.Project,
+                as: "SubProjects",
+                attributes: ["id", "title", "scope", "location", "labels", "solutionPercent", "isPublished", "isLaunched"],
+                include: [{ model: models.Action, attributes: ["id", "isPaid", "payDescription", "peopleNeeded", "skills"] }],
+                where: { isPublished: true },
+                required: false
+            },
+            {
+                model: models.Project,
+                as: "ParentProject",
+                attributes: ["id", "title", "scope"],
+                required: false
+            }, {
+                model: models.User,
+                attributes: ["username"]
+            }, {
+                model: models.User,
+                as: "DelegatedUser",
+                attributes: ["username"]
+            }]
+        });
+        if (!allProjects || allProjects.length === 0)
+            return res.status(404).json({ message: "No projects found" });
+
+        // Enrich with vote scores
+        const projectVotes = await models.ProjectVote.findAll({
+            attributes: [
+                'projectId',
+                [models.sequelize.fn('SUM', models.sequelize.col('value')), 'score'],
+                [models.sequelize.fn('COUNT', models.sequelize.col('ProjectVote.id')), 'voteCount']
+            ],
+            group: ['projectId']
+        });
+        const scoreMap = {};
+        projectVotes.forEach(v => { scoreMap[v.projectId] = { score: parseInt(v.dataValues.score) || 0, voteCount: parseInt(v.dataValues.voteCount) || 0 }; });
+
+        // Get current user votes if logged in
+        let userVotes = {};
+        if (userId) {
+            const uv = await models.ProjectVote.findAll({ where: { userId } });
+            uv.forEach(v => { userVotes[v.projectId] = v.value; });
+        }
+
+        const enriched = allProjects.map(p => {
+            const pj = p.toJSON();
+            const vs = scoreMap[pj.id] || { score: 0, voteCount: 0 };
+            pj.voteScore = vs.score;
+            pj.voteCount = vs.voteCount;
+            pj.userVote = userVotes[pj.id] || 0;
+            return pj;
+        });
+
+        return res.status(200).json({ message: "Projects Found !", allProjects: enriched });
+    } catch (error) { return res.status(500).json({ message: error.message }); }
+}
+
+async function readOneProjectById(req, res) {
+    try {
+        const { id } = req.params;
+        const project = await models.Project.findOne({
+            where: { id },
+            include: [{
+                model: models.Action,
+                include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username"] }] }]
+            }, {
+                model: models.User,
+                attributes: ["username"]
+            }, {
+                model: models.User,
+                as: "DelegatedUser",
+                attributes: ["username"]
+            }, {
+                model: models.Project,
+                as: "SubProjects",
+                attributes: ["id", "title", "scope", "location", "labels", "solutionPercent", "isPublished", "isLaunched"],
+                include: [{ model: models.Action, attributes: ["id", "title", "peopleNeeded"] }],
+                where: { isPublished: true },
+                required: false
+            }, {
+                model: models.Project,
+                as: "ParentProject",
+                attributes: ["id", "title"],
+                required: false
+            }]
+        });
+        if (!project) return res.status(404).json({ message: "Project not found" });
+        // If unpublished, only owner can see it
+        if (!project.isPublished) {
+            const token = req.headers.authorization && req.headers.authorization.split(' ')[1];
+            if (!token) return res.status(403).json({ message: "This project is not published" });
+            try {
+                const jwt = require('jsonwebtoken');
+                const decoded = jwt.verify(token, process.env.JWTKEY || process.env.JWT_SECRET || 'wikiaction-secret-key-2025');
+                if (Number(decoded.id) !== Number(project.userId)) {
+                    return res.status(403).json({ message: "This project is not published" });
+                }
+            } catch(e) {
+                return res.status(403).json({ message: "This project is not published" });
+            }
+        }
+        return res.status(200).json({ message: "Project Found !", project });
+    } catch (error) { return res.status(500).json({ message: error.message }); }
+}
+
+async function updateProject(req, res) {
+    try {
+        const { id } = req.params;
+        const { title, description, solution, mobilization, start, end, scope, collection, location, labels, parentProjectId, solutionPercent, translations } = req.body;
+        const { user: userData } = req;
+        const project = await models.Project.findOne({ where: { id } });
+        if (!project) return res.status(404).json({ message: "Project not found" });
+        if (project.userId !== userData.id)
+            return res.status(403).json({ message: "Unauthorized: you are not the owner of this project" });
+        await project.update({ title, description, solution, mobilization, start: start || null, end: end || null, scope, collection, location, labels, parentProjectId, solutionPercent, translations: translations || project.translations || {} });
+
+        // If actions are provided, preserve existing ones (by ID), create new ones, delete removed ones
+        const actions = req.body.actions;
+        if (actions && Array.isArray(actions)) {
+            const existingIds = actions.filter(a => a.id).map(a => a.id);
+            const newActions = actions.filter(a => !a.id);
+
+            // Delete actions that are no longer in the list
+            if (existingIds.length > 0) {
+                await models.Action.destroy({ where: { projectId: id, id: { [models.Sequelize.Op.notIn]: existingIds } } });
+            } else {
+                await models.Action.destroy({ where: { projectId: id } });
+            }
+
+            // Create only new actions (those without an ID)
+            if (newActions.length > 0) {
+                const actionRecords = newActions.map(a => ({
+                    id: uuidv4(), projectId: id, title: a.title,
+                    contains: a.contains || a.desc || a.description || '',
+                    peopleNeeded: a.peopleNeeded || a.seuil || 1,
+                    peopleThreshold: String(a.peopleNeeded || a.seuil || 1),
+                    actionType: a.actionType || 'one-time',
+                    actionDays: a.actionDays ? (function() {
+                        const dayMap = {mon:1,tue:2,wed:3,thu:4,fri:5,sat:6,sun:7};
+                        const raw = typeof a.actionDays === 'string' ? a.actionDays.split(',').filter(Boolean) : a.actionDays;
+                        return raw.map(d => dayMap[d] || parseInt(d) || 0).filter(d => d > 0);
+                    })() : [],
+                    start: a.start || start || null,
+                    end: a.end || end || null,
+                    actB4Threshold: a.actB4Threshold || '0',
+                    actionDependance: a.actionDependance || '0',
+                    actionLocation: a.actionLocation || 'online',
+                    actionAddress: a.actionAddress || null,
+                    deadlineValue: a.deadlineValue || 0,
+                    deadlineUnit: a.deadlineUnit || 'days',
+                    workDurationValue: a.workDurationValue || 0,
+                    workDurationUnit: a.workDurationUnit || 'days',
+                    allowExtraSigners: a.allowExtraSigners || false,
+                    tags: a.tags || [],
+                    isPaid: a.isPaid || false,
+                    payDescription: a.payDescription || null,
+                    engagementUnit: a.engagementUnit || null,
+                    maxPerPerson: a.maxPerPerson || null,
+                    translations: a.translations || {}
+                }));
+                await models.Action.bulkCreate(actionRecords);
+            }
+
+            // Build index-to-UUID map for dependency resolution
+            // Existing actions come first (by order in payload), then new actions
+            const allActionUuids = [];
+            let newIdx = 0;
+            for (let i = 0; i < actions.length; i++) {
+                if (actions[i].id) {
+                    allActionUuids[i] = actions[i].id;
+                } else {
+                    if (newIdx < actionRecords.length) {
+                        allActionUuids[i] = actionRecords[newIdx].id;
+                    }
+                    newIdx++;
+                }
+            }
+
+            // Resolve action dependencies for ALL actions
+            for (let i = 0; i < actions.length; i++) {
+                const a = actions[i];
+                if (a.actionDependance === '1' && a.actionDependanceIds && a.actionDependanceIds.length > 0) {
+                    const depIdx = parseInt(a.actionDependanceIds[0]);
+                    if (depIdx >= 0 && depIdx < allActionUuids.length && depIdx !== i && allActionUuids[depIdx]) {
+                        await models.Action.update(
+                            { actionDependance: 'dep:' + allActionUuids[depIdx] },
+                            { where: { id: allActionUuids[i] } }
+                        );
+                    }
+                }
+            }
+
+            // Update existing actions (translations & fields)
+            const existingActions = actions.filter(a => a.id);
+            for (const a of existingActions) {
+                await models.Action.update({
+                    ...(a.title ? { title: a.title } : {}),
+                    ...(a.contains ? { contains: a.contains || a.desc || a.description } : {}),
+                    ...(a.peopleNeeded ? { peopleNeeded: a.peopleNeeded } : {}),
+                    ...(a.actionType ? { actionType: a.actionType } : {}),
+                    ...(a.actionLocation ? { actionLocation: a.actionLocation } : {}),
+                    ...(a.actionAddress !== undefined ? { actionAddress: a.actionAddress } : {}),
+                    ...(a.tags ? { tags: a.tags } : {}),
+                    ...(a.isPaid !== undefined ? { isPaid: a.isPaid } : {}),
+                    ...(a.payDescription !== undefined ? { payDescription: a.payDescription } : {}),
+                    ...(a.engagementUnit !== undefined ? { engagementUnit: a.engagementUnit } : {}),
+                    ...(a.maxPerPerson !== undefined ? { maxPerPerson: a.maxPerPerson } : {}),
+                    translations: a.translations || {}
+                }, { where: { id: a.id, projectId: id } });
+            }
+        }
+
+        await sendProjectUpdateEmail(userData.email, userData.username, project.title, detectProjectLanguage(project.title), project.id);
+        return res.status(200).json({ message: "Project updated successfully", project });
+    } catch (error) { return res.status(500).json({ message: error.message }); }
+}
+
+async function toggleLaunchProject(req, res) {
+    try {
+        const { id } = req.params;
+        const { isLaunched } = req.body;
+        const { user: userData } = req;
+        const project = await models.Project.findOne({ where: { id } });
+        if (!project) return res.status(404).json({ message: "Project not found" });
+        if (project.userId !== userData.id)
+            return res.status(403).json({ message: "Unauthorized" });
+        await project.update({ isLaunched });
+        return res.status(200).json({ message: "Project launch status updated", project });
+    } catch (error) { return res.status(500).json({ message: error.message }); }
+}
+
+async function readProjectsByUserId(req, res) {
+    try {
+        const { user: userData } = req;
+        const projects = await models.Project.findAll({
+            where: { userId: userData.id },
+            include: [
+                { model: models.User, attributes: ["username"] },
+                { model: models.Action, include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username"] }] }] }
+            ]
+        });
+        return res.status(200).json({ message: "Projects by user retrieved successfully", projects });
+    } catch (error) { return res.status(500).json({ message: error.message }); }
+}
+
+async function deleteProject(req, res) {
+    try {
+        const { projectId } = req.query;
+        const { user: userData } = req;
+        const project = await models.Project.findOne({ where: { id: projectId } });
+        if (!project) return res.status(404).json({ message: "Project not found" });
+        if (project.userId !== userData.id)
+            return res.status(403).json({ message: "Unauthorized: you are not the owner of this project" });
+        await project.destroy();
+        await sendDeletionEmail(userData.email, userData.username, project.title, true, detectProjectLanguage(project.title));
+        return res.status(200).json({ message: "Project deleted successfully", deletedRows: 1 });
+    } catch (error) { return res.status(500).json({ message: error.message }); }
+}
+
+// Transfer project ownership to another user
+async function delegateProject(req, res) {
+    try {
+        const { id } = req.params;
+        const { newOwnerEmail } = req.body;
+        const { user: userData } = req;
+
+        if (!newOwnerEmail) return res.status(400).json({ message: "New owner email is required" });
+
+        const project = await models.Project.findOne({ where: { id } });
+        if (!project) return res.status(404).json({ message: "Project not found" });
+        if (project.userId !== userData.id)
+            return res.status(403).json({ message: "Unauthorized: you are not the owner" });
+
+        const newUser = await models.User.findOne({ where: { email: newOwnerEmail } });
+        if (!newUser) return res.status(404).json({ message: "User not found with this email" });
+        if (newUser.id === userData.id)
+            return res.status(400).json({ message: "You are already the owner" });
+
+        await project.update({ userId: newUser.id, email: newUser.email });
+        return res.status(200).json({ message: "Project delegated successfully", project });
+    } catch (error) { return res.status(500).json({ message: error.message }); }
+}
+
+
+async function togglePublished(req, res) {
+    try {
+        const { id } = req.params;
+        const { isPublished } = req.body;
+        const { user: userData } = req;
+        const project = await models.Project.findOne({ where: { id } });
+        if (!project) return res.status(404).json({ message: "Project not found" });
+        if (project.userId !== userData.id)
+            return res.status(403).json({ message: "Unauthorized" });
+        await project.update({ isPublished: isPublished !== undefined ? isPublished : !project.isPublished });
+        return res.status(200).json({ message: "Project publication status updated", project: { id: project.id, isPublished: project.isPublished } });
+    } catch (error) { return res.status(500).json({ message: error.message }); }
+}
+
+
+
+// Static FSA centroid lookup for Canadian postal codes (Montreal H-prefix)
+const FSA_CENTROIDS = {
+    // Montreal
+    "H1A": {lat:45.6881,lon:-73.4863},"H1B":{lat:45.6270,lon:-73.5319},"H1C":{lat:45.6361,lon:-73.5937},
+    "H1E":{lat:45.6079,lon:-73.6120},"H1G":{lat:45.5820,lon:-73.6387},"H1H":{lat:45.5926,lon:-73.5662},
+    "H1J":{lat:45.5478,lon:-73.6716},"H1K":{lat:45.5651,lon:-73.5836},"H1L":{lat:45.5728,lon:-73.5428},
+    "H1M":{lat:45.5519,lon:-73.5397},"H1N":{lat:45.5412,lon:-73.5271},"H1P":{lat:45.5367,lon:-73.5149},
+    "H1R":{lat:45.5331,lon:-73.5670},"H1S":{lat:45.5237,lon:-73.5946},"H1T":{lat:45.5300,lon:-73.6189},
+    "H1V":{lat:45.5053,lon:-73.6268},"H1W":{lat:45.5114,lon:-73.5685},"H1X":{lat:45.5380,lon:-73.6310},
+    "H1Y":{lat:45.4948,lon:-73.5359},"H2A":{lat:45.5167,lon:-73.5833},"H2B":{lat:45.5310,lon:-73.6500},
+    "H2C":{lat:45.5050,lon:-73.5650},"H2E":{lat:45.5356,lon:-73.6100},"H2G":{lat:45.5127,lon:-73.5968},
+    "H2H":{lat:45.5200,lon:-73.5770},"H2J":{lat:45.5278,lon:-73.5700},"H2K":{lat:45.5356,lon:-73.5571},
+    "H2L":{lat:45.5250,lon:-73.5625},"H2M":{lat:45.5400,lon:-73.6050},"H2N":{lat:45.5550,lon:-73.7100},
+    "H2P":{lat:45.5100,lon:-73.6900},"H2R":{lat:45.5435,lon:-73.6385},"H2S":{lat:45.5278,lon:-73.6050},
+    "H2T":{lat:45.5180,lon:-73.6150},"H2V":{lat:45.5200,lon:-73.6050},"H2W":{lat:45.5100,lon:-73.5850},
+    "H2X":{lat:45.5083,lon:-73.5617},"H2Y":{lat:45.5050,lon:-73.5550},"H2Z":{lat:45.5000,lon:-73.5500},
+    "H3A":{lat:45.5040,lon:-73.5740},"H3B":{lat:45.4980,lon:-73.5680},"H3C":{lat:45.5000,lon:-73.5600},
+    "H3E":{lat:45.4773,lon:-73.5567},"H3G":{lat:45.4950,lon:-73.5700},"H3H":{lat:45.4900,lon:-73.5750},
+    "H3J":{lat:45.4917,lon:-73.5883},"H3K":{lat:45.4800,lon:-73.5700},"H3L":{lat:45.5630,lon:-73.7400},
+    "H3M":{lat:45.5530,lon:-73.7200},"H3N":{lat:45.4800,lon:-73.6300},"H3R":{lat:45.4850,lon:-73.6350},
+    "H3S":{lat:45.4900,lon:-73.6450},"H3T":{lat:45.4980,lon:-73.6350},"H3V":{lat:45.4750,lon:-73.6200},
+    "H3W":{lat:45.5580,lon:-73.7600},"H3X":{lat:45.4800,lon:-73.7400},"H3Y":{lat:45.4700,lon:-73.7300},
+    "H3Z":{lat:45.4700,lon:-73.6900},
+    "H4A":{lat:45.4690,lon:-73.5860},"H4B":{lat:45.4650,lon:-73.6000},"H4C":{lat:45.4600,lon:-73.5800},
+    "H4E":{lat:45.4550,lon:-73.5850},"H4G":{lat:45.4517,lon:-73.5833},"H4H":{lat:45.4450,lon:-73.6600},
+    "H4J":{lat:45.4800,lon:-73.7000},"H4K":{lat:45.4700,lon:-73.6700},"H4L":{lat:45.5350,lon:-73.7200},
+    "H4M":{lat:45.5250,lon:-73.7000},"H4N":{lat:45.5100,lon:-73.7000},"H4P":{lat:45.4850,lon:-73.6150},
+    "H4R":{lat:45.5250,lon:-73.6850},"H4S":{lat:45.5100,lon:-73.7300},"H4T":{lat:45.5050,lon:-73.7400},
+    "H4V":{lat:45.4650,lon:-73.6200},"H4W":{lat:45.4550,lon:-73.7200},"H4X":{lat:45.4500,lon:-73.6800},
+    // Laval
+    "H7A":{lat:45.5800,lon:-73.7100},"H7B":{lat:45.6100,lon:-73.7400},"H7C":{lat:45.5600,lon:-73.7800},
+    "H7E":{lat:45.5700,lon:-73.7300},"H7G":{lat:45.5900,lon:-73.7600},"H7H":{lat:45.6200,lon:-73.7900},
+    "H7J":{lat:45.6100,lon:-73.8100},"H7K":{lat:45.6400,lon:-73.7700},"H7L":{lat:45.5800,lon:-73.8200},
+    "H7M":{lat:45.5600,lon:-73.7100},"H7N":{lat:45.5500,lon:-73.7400},"H7P":{lat:45.5800,lon:-73.6800},
+    "H7R":{lat:45.5500,lon:-73.7700},"H7S":{lat:45.5700,lon:-73.8100},"H7T":{lat:45.5600,lon:-73.6900},
+    "H7V":{lat:45.5400,lon:-73.8000},"H7W":{lat:45.5500,lon:-73.8300},"H7X":{lat:45.6000,lon:-73.8300},
+    "H7Y":{lat:45.6200,lon:-73.8500},"H7Z":{lat:45.6300,lon:-73.8600},
+    // Longueuil / South Shore
+    "J4K":{lat:45.5300,lon:-73.5100},"J4L":{lat:45.5100,lon:-73.4800},"J4M":{lat:45.5200,lon:-73.4600},
+    "J4N":{lat:45.5000,lon:-73.4500},"J4P":{lat:45.5100,lon:-73.5000},"J4R":{lat:45.5000,lon:-73.5100},
+    "J4S":{lat:45.4900,lon:-73.4900},"J4T":{lat:45.5100,lon:-73.4700},"J4V":{lat:45.4800,lon:-73.4700},
+    "J4W":{lat:45.5200,lon:-73.5000},"J4X":{lat:45.4900,lon:-73.5200},
+};
+
+async function getSignerMap(req, res) {
+    try {
+        const { id } = req.params;
+        const project = await models.Project.findOne({
+            where: { id },
+            include: [{
+                model: models.Action,
+                include: [{
+                    model: models.UserAction,
+                    attributes: ["userId", "actionId"],
+                    include: [{ model: models.User, attributes: ["id", "username", "postalCode"] }]
+                }]
+            }]
+        });
+        if (!project) return res.status(404).json({ message: "Project not found" });
+        // Block access to unpublished projects (unless owner)
+        if (!project.isPublished) {
+            const token = req.headers.authorization && req.headers.authorization.split(' ')[1];
+            if (!token) return res.status(403).json({ message: "This project is not published" });
+            try {
+                const jwt = require('jsonwebtoken');
+                const decoded = jwt.verify(token, process.env.JWT_SECRET || process.env.JWTKEY || 'wikiaction-secret-key');
+                if (Number(decoded.id) !== Number(project.userId)) {
+                    return res.status(403).json({ message: "This project is not published" });
+                }
+            } catch(e) {
+                return res.status(403).json({ message: "This project is not published" });
+            }
+        }
+
+        // Collect FSA -> { users, actions } from signers of physical actions
+        const fsaData = {};
+        const actions = project.Actions || [];
+        actions.forEach(a => {
+            if (a.actionLocation === 'online') return;
+            (a.UserActions || []).forEach(ua => {
+                if (ua.User && ua.User.postalCode && ua.User.postalCode.trim()) {
+                    const fsa = ua.User.postalCode.trim().substring(0, 3).toUpperCase();
+                    if (fsa.length < 2) return;
+                    if (!fsaData[fsa]) fsaData[fsa] = { users: {}, actions: {} };
+                    fsaData[fsa].users[ua.User.id] = { id: ua.User.id, username: ua.User.username };
+                    fsaData[fsa].actions[a.id] = { id: a.id, title: a.title };
+                }
+            });
+        });
+
+        // Geocode each FSA - static table first, then Nominatim fallback
+        const https = require("https");
+        async function geocodeFSA(fsa) {
+            // 1. Static centroid table
+            if (FSA_CENTROIDS[fsa]) return FSA_CENTROIDS[fsa];
+            // 2. Runtime cache
+            const cacheKey = "FSA:" + fsa;
+            if (_geocodeCache.has(cacheKey)) return _geocodeCache.get(cacheKey);
+            // 3. Nominatim fallback with province context
+            await new Promise(r => setTimeout(r, 1100));
+            return new Promise((resolve) => {
+                const query = fsa + ", Canada";
+                const url = "https://nominatim.openstreetmap.org/search?format=json&q=" + encodeURIComponent(query) + "&limit=1";
+                https.get(url, { headers: { "User-Agent": "WikiactionBot/1.0" } }, (resp) => {
+                    let data = "";
+                    resp.on("data", (chunk) => data += chunk);
+                    resp.on("end", () => {
+                        try {
+                            const results = JSON.parse(data);
+                            if (results.length > 0) {
+                                const result = { lat: parseFloat(results[0].lat), lon: parseFloat(results[0].lon) };
+                                _geocodeCache.set(cacheKey, result);
+                                _saveGeocodeCache();
+                                resolve(result);
+                            } else { resolve(null); }
+                        } catch(e) { resolve(null); }
+                    });
+                }).on("error", () => resolve(null));
+            });
+        }
+
+        const markers = [];
+        for (const [fsa, info] of Object.entries(fsaData)) {
+            const geo = await geocodeFSA(fsa);
+            if (!geo) continue;
+            const signers = Object.values(info.users);
+            const actList = Object.values(info.actions);
+            markers.push({
+                lat: geo.lat,
+                lon: geo.lon,
+                fsa: fsa,
+                count: signers.length,
+                userIds: signers.map(s => s.id),
+                signers: signers,
+                actions: actList
+            });
+        }
+
+        return res.status(200).json({
+            scope: project.scope,
+            location: project.location,
+            markers: markers
+        });
+    } catch (error) { return res.status(500).json({ message: error.message }); }
+}
+
+// -- Map Markers: geocode project locations with persistent file cache --
+const path = require("path");
+const fs = require("fs");
+const GEOCACHE_FILE = path.join(__dirname, "..", "geocode_cache.json");
+let _geocodeCache = new Map();
+try {
+    const raw = fs.readFileSync(GEOCACHE_FILE, "utf8");
+    const obj = JSON.parse(raw);
+    for (const [k, v] of Object.entries(obj)) {
+        _geocodeCache.set(k, v);
+    }
+    console.log("Geocode cache loaded:", _geocodeCache.size, "entries");
+} catch(e) { /* first run */ }
+
+function _saveGeocodeCache() {
+    const obj = {};
+    for (const [k, v] of _geocodeCache) { obj[k] = v; }
+    try { fs.writeFileSync(GEOCACHE_FILE, JSON.stringify(obj, null, 2)); } catch(e) {}
+}
+
+async function getMapMarkers(req, res) {
+    try {
+        const projects = await models.Project.findAll({
+            where: { isPublished: true },
+            attributes: ["id", "title", "description", "scope", "location", "labels", "isLaunched", "collection"],
+            include: [{
+                model: models.Action,
+                attributes: ["id", "title", "peopleNeeded", "tags", "isPaid", "payDescription", "actionLocation", "actionAddress"],
+                include: [{ model: models.UserAction, attributes: ["userId", "actionId"],
+                    include: [{ model: models.User, attributes: ["credibilityScore"] }]
+                }]
+            }],
+            order: [["createdAt", "DESC"]],
+        });
+
+        const https = require("https");
+        async function geocode(query) {
+            if (!query || query.trim() === "") return null;
+            if (_geocodeCache.has(query)) return _geocodeCache.get(query);
+            await new Promise(r => setTimeout(r, 1100));
+            return new Promise((resolve) => {
+                const url = "https://nominatim.openstreetmap.org/search?format=json&q=" + encodeURIComponent(query) + "&limit=1";
+                https.get(url, { headers: { "User-Agent": "WikiactionBot/1.0" } }, (resp) => {
+                    let data = "";
+                    resp.on("data", (chunk) => { data += chunk; });
+                    resp.on("end", () => {
+                        try {
+                            const results = JSON.parse(data);
+                            if (results && results.length) {
+                                const r = { lat: parseFloat(results[0].lat), lon: parseFloat(results[0].lon) };
+                                _geocodeCache.set(query, r);
+                                _saveGeocodeCache();
+                                resolve(r);
+                            } else { _geocodeCache.set(query, null); _saveGeocodeCache(); resolve(null); }
+                        } catch(e) { resolve(null); }
+                    });
+                }).on("error", () => resolve(null));
+                setTimeout(() => resolve(null), 4000);
+            });
+        }
+
+        const markers = [];
+        for (const p of projects) {
+            const loc = p.location || "";
+            if (!loc || loc === "Online / Worldwide") {
+                markers.push({ id: p.id, title: p.title, description: p.description, scope: p.scope, collection: p.collection, isLaunched: p.isLaunched, location: loc, lat: null, lon: null, actions: (p.Actions||[]).length });
+                continue;
+            }
+            const geo = await geocode(loc);
+            markers.push({ id: p.id, title: p.title, description: p.description, scope: p.scope, collection: p.collection, isLaunched: p.isLaunched, location: loc, lat: geo ? geo.lat : null, lon: geo ? geo.lon : null, actions: (p.Actions||[]).length });
+        }
+        return res.status(200).json({ markers });
+    } catch(error) {
+        console.error("getMapMarkers error:", error);
+        return res.status(500).json({ message: error.message });
+    }
+}
+
+
+// Vote on a project: 1 = upvote, -1 = downvote, 0 = remove
+async function voteProject(req, res) {
+    try {
+        const { projectId, value } = req.body;
+        const userId = req.user.id;
+        const project = await models.Project.findByPk(projectId);
+        if (!project) return res.status(404).json({ message: "Project not found" });
+
+        // Cannot vote on own project
+        if (project.userId === userId) return res.status(403).json({ message: "Cannot vote on your own project" });
+
+        const existingVote = await models.ProjectVote.findOne({ where: { projectId, userId } });
+
+        if (value === 0 && existingVote) {
+            await existingVote.destroy();
+            const score = await models.ProjectVote.sum('value', { where: { projectId } }) || 0;
+            return res.json({ message: "Vote removed", score });
+        }
+        if (existingVote && existingVote.value === value) {
+            await existingVote.destroy();
+            const score = await models.ProjectVote.sum('value', { where: { projectId } }) || 0;
+            return res.json({ message: "Vote removed", score });
+        }
+        if (existingVote) {
+            existingVote.value = value;
+            await existingVote.save();
+        } else {
+            await models.ProjectVote.create({ projectId, userId, value });
+        }
+        const score = await models.ProjectVote.sum('value', { where: { projectId } }) || 0;
+        res.json({ message: "Vote saved", score });
+    } catch (error) {
+        return res.status(500).json({ message: error.message });
+    }
+}
+
+
+// Create a sub-project from an existing action (promote action to sub-project)
+async function createSubProject(req, res) {
+    try {
+        const { parentId, actionId, title, description, solution, scope, location, mobilization } = req.body;
+        const { user: userData } = req;
+
+        if (!parentId || !title) {
+            return res.status(400).json({ message: "parentId and title are required" });
+        }
+
+        // Verify parent project exists and user is owner
+        const parentProject = await models.Project.findByPk(parentId);
+        if (!parentProject) return res.status(404).json({ message: "Parent project not found" });
+        if (parentProject.userId !== userData.id) {
+            return res.status(403).json({ message: "Only the parent project owner can create sub-projects" });
+        }
+
+        // Create the new sub-project
+        const subProject = await models.Project.create({
+            id: uuidv4(),
+            title,
+            email: userData.email,
+            description: description || "",
+            solution: solution || "",
+            mobilization: mobilization || "",
+            start: parentProject.start || null,
+            end: parentProject.end || null,
+            isLaunched: false,
+            isPublished: true,
+            userId: userData.id,
+            scope: scope || parentProject.scope || "local",
+            location: location || parentProject.location || null,
+            parentProjectId: parentId,
+            labels: [],
+            translations: {}
+        });
+
+        // If actionId is provided, update the action to reference the sub-project
+        if (actionId) {
+            const action = await models.Action.findOne({ where: { id: actionId, projectId: parentId } });
+            if (action) {
+                // Add a note in the action description linking to the sub-project
+                const linkNote = " [Sub-project: " + subProject.id + "]";
+                await action.update({
+                    contains: (action.contains || "") + linkNote
+                });
+            }
+        }
+
+        return res.status(201).json({ message: "Sub-project created successfully", project: subProject });
+    } catch (error) {
+        return res.status(500).json({ message: error.message });
+    }
+}
+
+// Link an existing project as a sub-project
+async function linkSubProject(req, res) {
+    try {
+        const { parentId, childProjectId } = req.body;
+        const { user: userData } = req;
+
+        if (!parentId || !childProjectId) {
+            return res.status(400).json({ message: "parentId and childProjectId are required" });
+        }
+
+        // Verify parent project exists and user is owner
+        const parentProject = await models.Project.findByPk(parentId);
+        if (!parentProject) return res.status(404).json({ message: "Parent project not found" });
+        if (parentProject.userId !== userData.id) {
+            return res.status(403).json({ message: "Only the parent project owner can link sub-projects" });
+        }
+
+        // Verify child project exists
+        const childProject = await models.Project.findByPk(childProjectId);
+        if (!childProject) return res.status(404).json({ message: "Child project not found" });
+        if (childProject.parentProjectId) {
+            return res.status(400).json({ message: "This project is already a sub-project of another project" });
+        }
+        if (childProjectId === parentId) {
+            return res.status(400).json({ message: "A project cannot be its own sub-project" });
+        }
+
+        // Check for circular references: walk up from parentId, ensure childProjectId is not an ancestor
+        let ancestorId = parentId;
+        const ancestorVisited = new Set([childProjectId]);
+        while (ancestorId) {
+            if (ancestorVisited.has(ancestorId)) {
+                return res.status(400).json({ message: "Cannot link: this would create a circular reference" });
+            }
+            ancestorVisited.add(ancestorId);
+            const ancestor = await models.Project.findByPk(ancestorId, { attributes: ["parentProjectId"] });
+            ancestorId = ancestor ? ancestor.parentProjectId : null;
+        }
+
+        // Link the child project to the parent
+        await childProject.update({ parentProjectId: parentId });
+
+        return res.status(200).json({ message: "Sub-project linked successfully", project: childProject });
+    } catch (error) {
+        return res.status(500).json({ message: error.message });
+    }
+}
+
+
+// Move an action from one project to another (link action to parent project)
+async function moveActionToProject(req, res) {
+    try {
+        const { actionId, targetProjectId } = req.body;
+        const { user: userData } = req;
+
+        if (!actionId || !targetProjectId) {
+            return res.status(400).json({ message: "actionId and targetProjectId are required" });
+        }
+
+        // Verify target project exists and user is owner
+        const targetProject = await models.Project.findByPk(targetProjectId);
+        if (!targetProject) return res.status(404).json({ message: "Target project not found" });
+        if (targetProject.userId !== userData.id) {
+            return res.status(403).json({ message: "Only the project owner can link actions" });
+        }
+
+        // Verify action exists
+        const action = await models.Action.findByPk(actionId);
+        if (!action) return res.status(404).json({ message: "Action not found" });
+
+        // Verify the source project is also owned by the user
+        const sourceProject = await models.Project.findByPk(action.projectId);
+        if (!sourceProject) return res.status(404).json({ message: "Source project not found" });
+        if (sourceProject.userId !== userData.id) {
+            return res.status(403).json({ message: "You must own both the source and target projects" });
+        }
+
+        // Cannot move to the same project
+        if (action.projectId === targetProjectId) {
+            return res.status(400).json({ message: "Action is already in this project" });
+        }
+
+        // Move the action
+        await action.update({ projectId: targetProjectId });
+
+        return res.status(200).json({ 
+            message: "Action linked successfully", 
+            action: { id: action.id, title: action.title, projectId: targetProjectId }
+        });
+    } catch (error) {
+        return res.status(500).json({ message: error.message });
+    }
+}
+
+
+// Delete an action from a project (owner only)
+async function deleteAction(req, res) {
+    try {
+        const { actionId } = req.body;
+        const { user: userData } = req;
+
+        if (!actionId) {
+            return res.status(400).json({ message: "actionId is required" });
+        }
+
+        const action = await models.Action.findByPk(actionId);
+        if (!action) return res.status(404).json({ message: "Action not found" });
+
+        // Verify the project is owned by the user
+        const project = await models.Project.findByPk(action.projectId);
+        if (!project) return res.status(404).json({ message: "Project not found" });
+        if (project.userId !== userData.id) {
+            return res.status(403).json({ message: "Only the project owner can delete actions" });
+        }
+
+        // Delete associated UserActions first
+        await models.UserAction.destroy({ where: { actionId } });
+        
+        // Delete the action
+        await action.destroy();
+
+        return res.status(200).json({ message: "Action deleted successfully" });
+    } catch (error) {
+        return res.status(500).json({ message: error.message });
+    }
+}
+
+
+// Search all actions from published projects
+async function searchActions(req, res) {
+    try {
+        const actions = await models.Action.findAll({
+            include: [{
+                model: models.Project,
+                where: { isPublished: true },
+                attributes: ['id', 'title', 'scope', 'location', 'labels'],
+                include: [{ model: models.User, attributes: ['username'] }]
+            }],
+            order: [['createdAt', 'DESC']]
+        });
+        
+        // Enrich with signer counts
+        const result = await Promise.all(actions.map(async (action) => {
+            const actionData = action.toJSON();
+            const userActions = await models.UserAction.findAll({
+                where: { actionId: action.id },
+                attributes: ['userId']
+            });
+            actionData.signerCount = userActions.length;
+            return actionData;
+        }));
+        
+        return res.status(200).json({ actions: result });
+    } catch (error) {
+        return res.status(500).json({ message: error.message });
+    }
+}
+
+module.exports = {
+    searchActions,
+    moveActionToProject,
+    deleteAction,
+    createProject,
+    createSubProject,
+    linkSubProject,
+    readAllProjects,
+    readOneProjectById,
+    updateProject,
+    toggleLaunchProject,
+    togglePublished,
+    readProjectsByUserId,
+    deleteProject,
+    delegateProject,
+    getSignerMap,
+    getSignerMap,
+    getMapMarkers,
+    voteProject,
+};

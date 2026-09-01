@@ -1,0 +1,820 @@
+require("dotenv").config();
+const SibApiV3Sdk = require("sib-api-v3-sdk");
+SibApiV3Sdk.ApiClient.instance.authentications["api-key"].apiKey =
+    process.env.BREVO_API_KEY;
+
+const apiInstance = new SibApiV3Sdk.TransactionalEmailsApi();
+
+async function sendEmail(params) {
+    if (!apiInstance) {
+        console.log("[EMAIL] No Brevo API key - skipping:", params.to?.[0]?.email);
+        return;
+    }
+    try {
+        await apiInstance.sendTransacEmail(params);
+    } catch (e) {
+        console.log("[EMAIL] Send failed:", e.message);
+    }
+}
+
+
+function detectProjectLanguage(title) {
+    if (!title) return 'fr';
+    // Hindi (Devanagari)
+    if (/[\u0900-\u097F]/.test(title)) return 'hi';
+    // Spanish markers
+    if (/[¿¡ñ]/.test(title) || /cion$/.test(title)) return 'es';
+    // Italian markers
+    if (/[àèéìòù]/.test(title) && !/[áéíóú]/.test(title)) return 'it';
+    if (/zione$/.test(title)) return 'it';
+    // French markers (accents + common words)
+    if (/[êëàâîïôûùçœ]/.test(title)) return 'fr';
+    if (/\b(des|les|une|pour|dans|avec|sans|sur|sous|votre|notre|tous|mon|mes|nos)\b/i.test(title)) return 'fr';
+    // Default: English
+    return 'en';
+}
+
+async function sendOTPEmail(email, otp, language) {
+    const isFrench = language === "fr";
+
+    const subject = isFrench
+        ? "Votre code OTP Wikiaction"
+        : "Your Wikiaction OTP Code";
+
+    const htmlContent = isFrench
+        ? `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p style="font-size: 16px; color: #333;">Bonjour,</p>
+            <p style="font-size: 16px; color: #333;">Votre code de vérification à usage unique (OTP) est :</p>
+            <p style="font-size: 24px; color: #DDA965; font-weight: bold; text-align: center; margin: 20px 0;">${otp}</p>
+            <p style="font-size: 14px; color: #555;">Veuillez saisir ce code pour vérifier votre adresse e-mail. Ce code expirera sous peu pour des raisons de sécurité.</p>
+            <p style="font-size: 14px; color: #999;">Si vous n'avez pas demandé ce code, veuillez ignorer cet e-mail.</p>
+            <p style="font-size: 14px; color: #333;">Merci,<br>L'équipe Wikiaction</p>
+        </div>
+        `
+        : `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p style="font-size: 16px; color: #333;">Hello,</p>
+            <p style="font-size: 16px; color: #333;">Your One-Time Password (OTP) is:</p>
+            <p style="font-size: 24px; color: #DDA965; font-weight: bold; text-align: center; margin: 20px 0;">${otp}</p>
+            <p style="font-size: 14px; color: #555;">Please enter this code to verify your email address. This code will expire shortly for security reasons.</p>
+            <p style="font-size: 14px; color: #999;">If you did not request this code, please ignore this email.</p>
+            <p style="font-size: 14px; color: #333;">Thank you,<br>The Wikiaction Team</p>
+        </div>
+        `;
+
+    const sendSmtpEmail = {
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email: email }],
+        subject,
+        htmlContent,
+    };
+
+    await sendEmail(sendSmtpEmail);
+    return otp;
+}
+
+async function sendAccountCreationConfirmationEmail(email, username, language) {
+    const isFrench = language === "fr";
+
+    const subject = isFrench
+        ? "Bienvenue sur Wikiaction – Activez votre compte"
+        : "Welcome to Wikiaction – Activate your account";
+
+    const htmlContent = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+        <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+        <p style="font-size: 16px; color: #333;">${
+            isFrench ? "Bonjour" : "Hello"
+        } ${username},</p>
+        <p style="font-size: 16px; color: #333;">${
+            isFrench
+                ? "Merci de vous être inscrit sur Wikiaction."
+                : "Thank you for joining Wikiaction."
+        }</p>
+        <p style="font-size: 14px; color: #555;">${
+            isFrench
+                ? "Pour finaliser votre inscription, veuillez activer votre compte en cliquant le lien ci-dessous :"
+                : "To complete your registration, please activate your account by clicking the link below:"
+        }</p>
+        <p style="font-size: 14px; color: #999;">${
+            isFrench
+                ? "Si vous n'avez pas créé ce compte, vous pouvez ignorer ce message."
+                : "If you did not create this account, you can ignore this message."
+        }</p>
+        <p style="font-size: 14px; color: #333;">${
+            isFrench ? "À bientôt," : "See you soon,"
+        }<br>${isFrench ? "L'équipe Wikiaction" : "The Wikiaction Team"}</p>
+    </div>`;
+
+    await sendEmail({
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email }],
+        subject,
+        htmlContent,
+    });
+}
+
+async function sendAccountUpdateConfirmationEmail(email, username, language) {
+    const isFrench = language === "fr";
+
+    const subject = isFrench
+        ? "Vos informations ont été mises à jour"
+        : "Your account information has been updated";
+
+    const htmlContent = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+        <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+        <p style="font-size: 16px; color: #333;">${
+            isFrench ? "Bonjour" : "Hello"
+        } ${username},</p>
+        <p style="font-size: 16px; color: #333;">${
+            isFrench
+                ? "Nous vous confirmons que vos informations de compte ont bien été mises à jour."
+                : "This is a confirmation that your account information has been successfully updated."
+        }</p>
+        <p style="font-size: 14px; color: #555;">${
+            isFrench
+                ? "Si vous n'êtes pas à l'origine de cette modification, veuillez nous contacter immédiatement."
+                : "If you did not make this change, please contact us immediately."
+        }</p>
+        <p style="font-size: 14px; color: #333;">${
+            isFrench ? "L'équipe Wikiaction" : "The Wikiaction Team"
+        }</p>
+    </div>`;
+
+    await sendEmail({
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email }],
+        subject,
+        htmlContent,
+    });
+}
+
+async function sendAccountDeletionConfirmationEmail(email, username, language) {
+    const isFrench = language === "fr";
+
+    const subject = isFrench
+        ? "Votre compte Wikiaction a été supprimé"
+        : "Your Wikiaction account has been deleted";
+
+    const htmlContent = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+        <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+        <p style="font-size: 16px; color: #333;">${
+            isFrench ? "Bonjour" : "Hello"
+        } ${username},</p>
+        <p style="font-size: 16px; color: #333;">${
+            isFrench
+                ? "Ce courriel confirme que votre compte Wikiaction a été supprimé de façon permanente."
+                : "This email confirms that your Wikiaction account has been permanently deleted."
+        }</p>
+        <p style="font-size: 14px; color: #555;">${
+            isFrench
+                ? "Toutes vos données personnelles ont été effacées de notre système."
+                : "All your personal data has been erased from our system."
+        }</p>
+        <p style="font-size: 14px; color: #555;">${
+            isFrench
+                ? "Si ce n'était pas votre intention, merci de nous contacter immédiatement."
+                : "If this was not intended, please contact us immediately."
+        }</p>
+        <p style="font-size: 14px; color: #999;">${
+            isFrench
+                ? "Nous sommes désolés de vous voir partir. Vous serez toujours le bienvenu si vous souhaitez revenir."
+                : "We're sorry to see you go. You're always welcome to come back."
+        }</p>
+        <p style="font-size: 14px; color: #333;">${
+            isFrench ? "L'équipe Wikiaction" : "The Wikiaction Team"
+        }</p>
+    </div>`;
+
+    await sendEmail({
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email }],
+        subject,
+        htmlContent,
+    });
+}
+
+async function sendProjectCreationEmail(
+    email,
+    username,
+    projectName,
+    language,
+    projectId // 👈 make sure to pass this when calling the function
+) {
+    const isFrench = language === "fr";
+    const subject = isFrench
+        ? "Votre projet a été créé"
+        : "Your project has been created";
+
+    const deepLink = `https://wikiaction.org/projets/${projectId}`;
+
+    const htmlContent = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p style="font-size: 16px; color: #333;">${
+                isFrench ? "Bonjour" : "Hello"
+            } ${username},</p>
+            <p style="font-size: 16px; color: #333;">
+                ${
+                    isFrench
+                        ? `Votre projet « ${projectName} » a été créé avec succès sur Wikiaction.`
+                        : `Your project "${projectName}" has been successfully created on Wikiaction.`
+                }
+            </p>
+            <p style="font-size: 14px; color: #555;">
+                ${
+                    isFrench
+                        ? "Vous pouvez maintenant ajouter des actions et inviter d'autres participants."
+                        : "You can now add actions and invite others to join."
+                }
+            </p>
+            <p style="font-size: 14px; color: #333; margin-top: 20px;">
+                <a href="${deepLink}" style="color: #DDA965; text-decoration: none;">
+                    ${
+                        isFrench
+                            ? "Voir les détails de mon projet"
+                            : "View My Project"
+                    }
+                </a>
+            </p>
+         
+            <p style="font-size: 14px; color: #333; margin-top: 30px;">
+                ${
+                    isFrench
+                        ? "Merci pour votre initiative,"
+                        : "Thank you for taking initiative,"
+                }<br>
+                ${isFrench ? "L'équipe Wikiaction" : "The Wikiaction Team"}
+            </p>
+        </div>`;
+
+    await sendEmail({
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email }],
+        subject,
+        htmlContent,
+    });
+}
+
+async function sendActionCreationEmail(
+    email,
+    username,
+    actionName,
+    language,
+    projectId
+) {
+    const isFrench = language === "fr";
+    const subject = isFrench
+        ? "Votre action a été créée"
+        : "Your action has been created";
+
+    const deepLink = `wikiaction://actions/${projectId}`;
+
+    const htmlContent = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p style="font-size: 16px; color: #333;">${
+                isFrench ? "Bonjour" : "Hello"
+            } ${username},</p>
+            <p style="font-size: 16px; color: #333;">
+                ${
+                    isFrench
+                        ? `Votre action « ${actionName} » a été créée avec succès sur Wikiaction.`
+                        : `Your action "${actionName}" has been successfully created on Wikiaction.`
+                }
+            </p>
+            <p style="font-size: 14px; color: #333; margin-top: 20px;">
+                <a href="${deepLink}" style="color: #DDA965; text-decoration: none;">
+                    ${
+                        isFrench
+                            ? "Voir les détails de l'action"
+                            : "View Action Details"
+                    }
+                </a>
+            </p>
+            <p style="font-size: 14px; color: #555;">
+                ${
+                    isFrench
+                        ? "Vous pouvez maintenant inviter d'autres participants à signer votre action."
+                        : "You can now invite others to sign your action."
+                }
+            </p>
+            <p style="font-size: 14px; color: #333;">${
+                isFrench
+                    ? "Merci pour votre initiative,"
+                    : "Thank you for taking initiative,"
+            }<br>${isFrench ? "L'équipe Wikiaction" : "The Wikiaction Team"}</p>
+        </div>`;
+
+    await sendEmail({
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email }],
+        subject,
+        htmlContent,
+    });
+}
+
+async function sendProjectUpdateEmail(
+    email,
+    username,
+    projectName,
+    language,
+    projectId
+) {
+    const isFrench = language === "fr";
+    const subject = isFrench
+        ? "Un projet a été mis à jour"
+        : "A project in your account has been updated";
+    const deepLink = `https://wikiaction.org/projets/${projectId}`;
+
+    const htmlContent = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p style="font-size: 16px; color: #333;">${
+                isFrench ? "Bonjour" : "Hello"
+            } ${username},</p>
+            <p style="font-size: 16px; color: #333;">
+                ${
+                    isFrench
+                        ? `Le projet « ${projectName} » a été mis à jour.`
+                        : `The project "${projectName}" has been updated.`
+                }
+            </p>
+            <p style="font-size: 14px; color: #555;">
+                ${
+                    isFrench
+                        ? "Nous vous invitons à consulter les changements si nécessaire."
+                        : "Please review the changes if needed."
+                }
+            </p>
+            <p style="font-size: 14px; color: #333; margin-top: 20px;">
+                <a href="${deepLink}" style="color: #DDA965; text-decoration: none;">
+                    ${
+                        isFrench
+                            ? "Voir les détails de mon projet"
+                            : "View My Project"
+                    }
+                </a>
+            </p>
+            <p style="font-size: 14px; color: #333; margin-top: 30px;">
+                ${isFrench ? "L'équipe Wikiaction" : "The Wikiaction Team"}
+            <p style="font-size: 14px; color: #333;">${
+                isFrench ? "L'équipe Wikiaction" : "The Wikiaction Team"
+            }</p>
+        </div>`;
+
+    await sendEmail({
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email }],
+        subject,
+        htmlContent,
+    });
+}
+
+// this goes to the user that makes the update to his own action
+async function sendActionUpdateEmail(
+    email,
+    username,
+    actionName,
+    language,
+    projectId
+) {
+    const isFrench = language === "fr";
+    const subject = isFrench
+        ? "Une action dans votre projet a été modifiée"
+        : "An action in your project has been updated";
+
+    const htmlContent = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p style="font-size: 16px; color: #333;">${
+                isFrench ? "Bonjour" : "Hello"
+            } ${username},</p>
+            <p style="font-size: 16px; color: #333;">
+                ${
+                    isFrench
+                        ? `L'action « ${actionName} » dans votre projet a été modifiée.`
+                        : `The action "${actionName}" in your project has been updated.`
+                }
+            </p>
+            <p style="font-size: 14px; color: #555;">
+                ${
+                    isFrench
+                        ? "Nous vous invitons à consulter les changements si nécessaire."
+                        : "Please review the changes if needed."
+                }
+            </p>
+            <p style="font-size: 14px; color: #333; margin-top: 20px;">
+                <a href="${deepLink}" style="color: #DDA965; text-decoration: none;">
+                    ${
+                        isFrench
+                            ? "Voir les détails de l'action"
+                            : "View Action Details"
+                    }
+                </a>
+            </p>
+            <p style="font-size: 14px; color: #333;">${
+                isFrench ? "L'équipe Wikiaction" : "The Wikiaction Team"
+            }</p>
+        </div>`;
+
+    await sendEmail({
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email }],
+        subject,
+        htmlContent,
+    });
+}
+
+// this goes to the users that have subscribed to that action.
+async function sendActionAlertEmail(
+    email,
+    username,
+    actionName,
+    language,
+    projectId
+) {
+    const isFrench = language === "fr";
+    const subject = isFrench
+        ? `Mise à jour importante : l'action « ${actionName} » a été modifiée`
+        : `Important update: the action "${actionName}" has changed`;
+    const deepLink = `wikiaction://actions/${projectId}`;
+
+    const htmlContent = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p style="font-size: 16px; color: #333;">${
+                isFrench ? "Bonjour" : "Hello"
+            } ${username},</p>
+            <p style="font-size: 16px; color: #333;">
+                ${
+                    isFrench
+                        ? `Une mise à jour importante concerne l'action « ${actionName} » que vous avez signée.`
+                        : `There has been a significant update regarding the action "${actionName}" you signed.`
+                }
+            </p>
+            <p style="font-size: 14px; color: #555;">
+                ${
+                    isFrench
+                        ? "Elle a peut-être été reportée, annulée ou fortement modifiée."
+                        : "It may have been postponed, cancelled, or significantly modified."
+                }
+            </p>
+            <p style="font-size: 14px; color: #555;">
+                ${
+                    isFrench
+                        ? "Merci de consulter les détails via le lien ci-dessous :"
+                        : "Please check the details using the link below:"
+                }
+            </p>
+            <p style="font-size: 14px; color: #333; margin-top: 20px;">
+                <a href="${deepLink}" style="color: #DDA965; text-decoration: none;">
+                    ${
+                        isFrench
+                            ? "Voir les détails de l'action"
+                            : "View Action Details"
+                    }
+                </a>
+            </p>
+            <p style="font-size: 14px; color: #999;">
+                ${
+                    isFrench
+                        ? "Merci de votre compréhension."
+                        : "We thank you for your understanding."
+                }
+            </p>
+            <p style="font-size: 14px; color: #333;">
+                ${isFrench ? "L'équipe Wikiaction" : "The Wikiaction Team"}
+            </p>
+        </div>`;
+
+    await sendEmail({
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email }],
+        subject,
+        htmlContent,
+    });
+}
+
+async function sendDeletionEmail(email, username, name, isProject, language) {
+    const isFrench = language === "fr";
+    const subject = isFrench
+        ? isProject
+            ? "Votre projet a été supprimé"
+            : "Votre action a été supprimée"
+        : isProject
+        ? "Your project has been deleted"
+        : "Your action has been deleted";
+
+    const htmlContent = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p style="font-size: 16px; color: #333;">${
+                isFrench ? "Bonjour" : "Hello"
+            } ${username},</p>
+            <p style="font-size: 16px; color: #333;">
+                ${
+                    isFrench
+                        ? `${
+                              isProject ? "Votre projet" : "Votre action"
+                          } « ${name} » a bien été supprimé${
+                              isProject ? "" : "e"
+                          } de Wikiaction.`
+                        : `Your ${
+                              isProject ? "project" : "action"
+                          } "${name}" has been successfully deleted from Wikiaction.`
+                }
+            </p>
+            <p style="font-size: 14px; color: #555;">
+                ${
+                    isFrench
+                        ? "Si cela n'était pas votre intention, merci de nous contacter rapidement."
+                        : "If this was not intended, please contact us immediately."
+                }
+            </p>
+            <p style="font-size: 14px; color: #333;">${
+                isFrench ? "L'équipe Wikiaction" : "The Wikiaction Team"
+            }</p>
+        </div>`;
+
+    await sendEmail({
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email }],
+        subject,
+        htmlContent,
+    });
+}
+
+async function sendActionSignConfirmationEmail(
+    email,
+    username,
+    actionTitle,
+    language,
+    projectId
+) {
+    const isFrench = language === "fr";
+    const subject = isFrench
+        ? `Merci d'avoir signé l'action « ${actionTitle} »`
+        : `Thank you for signing the action "${actionTitle}"`;
+    const deepLink = `wikiaction://actions/${projectId}`;
+
+    const htmlContent = isFrench
+        ? `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p style="font-size: 16px; color: #333;">Bonjour ${username},</p>
+            <p style="font-size: 16px; color: #333;">Merci d'avoir signé l'action « ${actionTitle} ».</p>
+            <p style="font-size: 14px; color: #555;">Votre engagement nous rapproche de sa réalisation.</p>
+            <p style="font-size: 14px; color: #555;">Vous serez notifié dès que des jalons clés de participation seront atteints.</p>
+            <p style="font-size: 14px; color: #333; margin-top: 20px;">
+                <a href="${deepLink}" style="color: #DDA965; text-decoration: none;">
+                    ${
+                        isFrench
+                            ? "Voir les détails de l'action"
+                            : "View Action Details"
+                    }
+                </a>
+            <p style="font-size: 14px; color: #333;">L'équipe Wikiaction</p>
+        </div>`
+        : `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p style="font-size: 16px; color: #333;">Hello ${username},</p>
+            <p style="font-size: 16px; color: #333;">Thank you for signing the action "${actionTitle}".</p>
+            <p style="font-size: 14px; color: #555;">Your engagement brings us one step closer to making it happen.</p>
+            <p style="font-size: 14px; color: #555;">You will be notified as soon as the action reaches key participation milestones.</p>
+            <p style="font-size: 14px; color: #333; margin-top: 20px;">
+                <a href="${deepLink}" style="color: #DDA965; text-decoration: none;">
+                    ${
+                        isFrench
+                            ? "Voir les détails de l'action"
+                            : "View Action Details"
+                    }
+                </a>
+            <p style="font-size: 14px; color: #333;">The Wikiaction Team</p>
+        </div>`;
+
+    const sendSmtpEmail = {
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email: email }],
+        subject,
+        htmlContent,
+    };
+
+    await sendEmail(sendSmtpEmail);
+}
+
+async function sendThresholdNotificationEmail(
+    email,
+    username,
+    actionTitle,
+    startDate,
+    threshold,
+    required,
+    current,
+    language,
+    projectId
+) {
+    const isFrench = language === "fr";
+    const deepLink = `wikiaction://actions/${projectId}`;
+
+    let subject, content;
+    if (threshold === 50) {
+        subject = isFrench
+            ? "Une action que vous soutenez progresse"
+            : "An action you support is gaining momentum";
+        content = isFrench
+            ? `
+                <p style="font-size: 16px; color: #333;">L'action « ${actionTitle} » que vous avez signée a atteint 50 % de son seuil de participation.</p>
+                <p style="font-size: 14px; color: #555;">Elle est en bonne voie : encore quelques personnes et elle sera lancée.</p>
+                <p style="font-size: 14px; color: #555;">Date prévue : ${startDate}</p>
+                <p style="font-size: 14px; color: #555;">Seuil requis : ${required}</p>
+                <p style="font-size: 14px; color: #555;">Participants actuels : ${current}</p>`
+            : `
+                <p style="font-size: 16px; color: #333;">The action "${actionTitle}" you signed has reached 50% of its participant goal.</p>
+                <p style="font-size: 14px; color: #555;">It's on its way—just a few more people needed to launch it.</p>
+                <p style="font-size: 14px; color: #555;">Planned date: ${startDate}</p>
+                <p style="font-size: 14px; color: #555;">Target: ${required} participants</p>
+                <p style="font-size: 14px; color: #555;">Current count: ${current}</p>`;
+    } else if (threshold === 95) {
+        subject = isFrench
+            ? "Bientôt déclenchée : l'action « " +
+              actionTitle +
+              " » approche du but"
+            : `Almost there – "${actionTitle}" is close to launching`;
+        content = isFrench
+            ? `
+                <p style="font-size: 16px; color: #333;">L'action « ${actionTitle} » a atteint 95 % du seuil requis.</p>
+                <p style="font-size: 14px; color: #555;">Un dernier effort, et elle pourra être confirmée.</p>
+                <p style="font-size: 14px; color: #555;">Date prévue : ${startDate}</p>
+                <p style="font-size: 14px; color: #555;">Objectif : ${required}</p>
+                <p style="font-size: 14px; color: #555;">Participants actuels : ${current}</p>`
+            : `
+                <p style="font-size: 16px; color: #333;">The action "${actionTitle}" has reached 95% of its participant goal.</p>
+                <p style="font-size: 14px; color: #555;">One final push, and it will be confirmed.</p>
+                <p style="font-size: 14px; color: #555;">Planned date: ${startDate}</p>
+                <p style="font-size: 14px; color: #555;">Target: ${required}</p>
+                <p style="font-size: 14px; color: #555;">Current count: ${current}</p>`;
+    } else if (threshold === 100) {
+        subject = isFrench
+            ? `C'est confirmé : l'action « ${actionTitle} » aura lieu`
+            : `It's happening – The action "${actionTitle}" is confirmed`;
+        content = isFrench
+            ? `
+                <p style="font-size: 16px; color: #333;">Bonne nouvelle ! L'action « ${actionTitle} » a atteint son objectif de participation.</p>
+                <p style="font-size: 14px; color: #555;">Date prévue : ${startDate}</p>
+                <p style="font-size: 14px; color: #555;">Vous recevrez un rappel le jour même pour confirmer votre participation.</p>`
+            : `
+                <p style="font-size: 16px; color: #333;">Great news! The action "${actionTitle}" has reached its participation goal.</p>
+                <p style="font-size: 14px; color: #555;">Planned date: ${startDate}</p>
+                <p style="font-size: 14px; color: #555;">You will receive a reminder on the day of the action to confirm your participation.</p>`;
+    }
+
+    const htmlContent = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p style="font-size: 16px; color: #333;">${
+                isFrench ? "Bonjour" : "Hello"
+            } ${username},</p>
+            ${content}
+            <p style="font-size: 14px; color: #333; margin-top: 20px;">
+                <a href="${deepLink}" style="color: #DDA965; text-decoration: none;">
+                    ${isFrench ? "Partager cette action" : "Share this Action"}
+                </a>
+            </p>
+            <p style="font-size: 14px; color: #333;">${
+                isFrench ? "L'équipe Wikiaction" : "The Wikiaction Team"
+            }</p>
+        </div>`;
+
+    await sendEmail({
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email: email }],
+        subject,
+        htmlContent,
+    });
+}
+async function sendActionReminderEmail(
+    email,
+    username,
+    actionName,
+    language,
+    actionId
+) {
+    const isFrench = language === "fr";
+
+    const subject = isFrench
+        ? `Avez-vous réalisé l'action « ${actionName} » aujourd'hui ?`
+        : `Did you complete the action "${actionName}" today?`;
+
+    const deepLink = `wikiaction://actionsandProject/${actionId}`;
+
+    const htmlContent = isFrench
+        ? `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p>Bonjour ${username},</p>
+            <p>Aujourd'hui est le jour de l'action <strong>« ${actionName} »</strong> que vous avez signée. L'avez-vous réalisée ?</p>
+            <p>Veuillez prendre un moment pour confirmer dans l'application.</p>
+            <p>Vos commentaires nous aident à mesurer l'impact réel de nos efforts collectifs.</p>
+            <p style="font-size: 14px; color: #333; margin-top: 20px;">
+                <a href="${deepLink}" style="color: #DDA965; text-decoration: none;">
+                    ${
+                        isFrench
+                            ? "Voir les détails de l'action"
+                            : "View Action Details"
+                    }
+                </a>
+            </p>
+            <p style="font-size: 14px; color: #333;">L'équipe Wikiaction</p>
+        </div>
+        `
+        : `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px; background-color: #f9f9f9;">
+            <h2 style="text-align: center; color: #DDA965;">Wikiaction</h2>
+            <p>Hello ${username},</p>
+            <p>Today is the day for the action <strong>"${actionName}"</strong> that you signed. Have you completed it?</p>
+            <p>Please take a moment to confirm in the App.</p>
+            <p>Your feedback helps us measure the real impact of our collective efforts.</p>
+            <p style="font-size: 14px; color: #333; margin-top: 20px;">
+                <a href="${deepLink}" style="color: #DDA965; text-decoration: none;">
+                    ${
+                        isFrench
+                            ? "Voir les détails de l'action"
+                            : "View Action Details"
+                    }
+                </a>
+                </p>
+
+            <p style="font-size: 14px; color: #333;">The Wikiaction Team</p>
+        </div>
+        `;
+
+    await sendEmail({
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email }],
+        subject,
+        htmlContent,
+    });
+}
+
+
+async function sendRealizationReminderEmail(email, username, projectTitle, actionTitles, language, projectId) {
+    const isFrench = language === "fr";
+    const actionList = actionTitles.map(function(t) { return "<li>" + t + "</li>"; }).join("");
+    const baseUrl = "https://wikiaction.org";
+
+    const subject = isFrench
+        ? "Rappel: confirmez vos actions - " + projectTitle
+        : "Reminder: confirm your actions - " + projectTitle;
+
+    const htmlFr = '<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:20px;border:1px solid #ddd;border-radius:10px;background:#f9f9f9">'
+        + '<h2 style="text-align:center;color:#DDA965">Wikiaction</h2>'
+        + '<p>Bonjour ' + username + ',</p>'
+        + '<p>Vous vous etes engage sur le projet <strong>' + projectTitle + '</strong>, mais vous n\'avez pas encore confirme la realisation de vos actions :</p>'
+        + '<ul style="margin:10px 0;padding-left:20px">' + actionList + '</ul>'
+        + '<p>Le createur du projet souhaite savoir si vous avez pu les realiser. Votre confirmation est importante pour mesurer l\'impact collectif !</p>'
+        + '<p style="text-align:center;margin:20px 0"><a href="' + baseUrl + '/projets/' + projectId + '" style="display:inline-block;background:#DDA965;color:white;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold">Confirmer mes actions</a></p>'
+        + '<p style="font-size:12px;color:#999">Si vous ne les avez pas encore realisees, pas de souci - vous pourrez confirmer plus tard depuis votre tableau de bord.</p>'
+        + '<p style="font-size:14px;color:#333">L\'equipe Wikiaction</p></div>';
+
+    const htmlEn = '<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:20px;border:1px solid #ddd;border-radius:10px;background:#f9f9f9">'
+        + '<h2 style="text-align:center;color:#DDA965">Wikiaction</h2>'
+        + '<p>Hello ' + username + ',</p>'
+        + '<p>You committed to the project <strong>' + projectTitle + '</strong>, but haven\'t confirmed completing your actions yet:</p>'
+        + '<ul style="margin:10px 0;padding-left:20px">' + actionList + '</ul>'
+        + '<p>The project creator would like to know if you\'ve been able to complete them. Your confirmation helps measure our collective impact!</p>'
+        + '<p style="text-align:center;margin:20px 0"><a href="' + baseUrl + '/projets/' + projectId + '" style="display:inline-block;background:#DDA965;color:white;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold">Confirm my actions</a></p>'
+        + '<p style="font-size:12px;color:#999">If you haven\'t completed them yet, no worries - you can confirm later from your dashboard.</p>'
+        + '<p style="font-size:14px;color:#333">The Wikiaction Team</p></div>';
+
+    await sendEmail({
+        sender: { email: "noreply@wikiaction.org", name: "Wikiaction" },
+        to: [{ email }],
+        subject,
+        htmlContent: isFrench ? htmlFr : htmlEn,
+    });
+}
+
+module.exports = {
+    detectProjectLanguage,
+    sendOTPEmail,
+    sendAccountCreationConfirmationEmail,
+    sendAccountUpdateConfirmationEmail,
+    sendAccountDeletionConfirmationEmail,
+    sendProjectCreationEmail,
+    sendActionCreationEmail,
+    sendProjectUpdateEmail,
+    sendActionUpdateEmail,
+    sendActionAlertEmail,
+    sendDeletionEmail,
+    sendActionSignConfirmationEmail,
+    sendThresholdNotificationEmail,
+    sendActionReminderEmail,
+    sendRealizationReminderEmail,
+};

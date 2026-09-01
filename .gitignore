@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Environment
+.env
+.env.*
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+
+# IDE
+.vscode/
+
+# Debug/temp scripts
+_dump_all*.js
+check_*.js
+fix_owner.js
+auth_test.js
+add_col.js
+migrate_skills.js
+
+# Geocode cache
+geocode_cache.json
