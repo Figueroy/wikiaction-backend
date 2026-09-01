@@ -9,7 +9,7 @@ const config = {
         dialect: "postgres",
     },
     production: {
-        use_env_variable: "DB_HOST_EXTERNAL",
+        use_env_variable: "DATABASE_URL",
         dialect: "postgres",
         dialectOptions: {
             ssl: {
