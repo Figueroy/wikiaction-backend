@@ -20,6 +20,13 @@ app.use(bodyParser.json());
 // CORS middleware
 app.use((req, res, next) => {
     const allowedOrigins = ["https://wikiaction.org", "https://www.wikiaction.org", "https://wikiaction.pages.dev"];
+    // Also read from CORS_ORIGIN env var (comma-separated)
+    if (process.env.CORS_ORIGIN) {
+        process.env.CORS_ORIGIN.split(",").forEach(o => {
+            const trimmed = o.trim();
+            if (trimmed && !allowedOrigins.includes(trimmed)) allowedOrigins.push(trimmed);
+        });
+    }
     const origin = req.headers.origin;
     if (allowedOrigins.includes(origin)) {
         res.header("Access-Control-Allow-Origin", origin);
