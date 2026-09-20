@@ -162,7 +162,8 @@ async function readOneProjectById(req, res) {
             where: { id },
             include: [{
                 model: models.Action,
-                include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }]
+                separate: true,
+                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }]
             }, {
                 model: models.User,
                 attributes: ["username", "isBot"]
@@ -336,7 +337,7 @@ async function readProjectsByUserId(req, res) {
             where: { userId: userData.id },
             include: [
                 { model: models.User, attributes: ["username", "isBot"] },
-                { model: models.Action, include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }] }
+                { model: models.Action, separate: true, include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }] }
             ]
         });
         return res.status(200).json({ message: "Projects by user retrieved successfully", projects });
