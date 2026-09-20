@@ -651,7 +651,9 @@ async function validateAction(req, res) {
             return res.status(404).json({ message: "Action not found" });
         }
 
-        const project = await models.Project.findByPk(action.projectId);
+        const project = await models.Project.findByPk(action.projectId, {
+            include: [models.Action]
+        });
         const isProjectCreator = project && project.userId === validatorId;
 
         const isCoParticipant = await models.UserAction.findOne({
@@ -660,6 +662,24 @@ async function validateAction(req, res) {
 
         if (!isProjectCreator && !isCoParticipant) {
             return res.status(403).json({ message: "Only co-participants or the project creator can validate" });
+        }
+
+        // Check if action is triggered (actB4Threshold='1' or project at 100%)
+        const projectThreshold = await models.Action.sum('peopleNeeded', {
+            where: { projectId: project.id }
+        });
+        const projectSigned = await models.UserAction.count({
+            where: { actionId: { [models.Sequelize.Op.in]: project.Actions.map(a => a.id) } },
+            distinct: true,
+            col: 'userId',
+            include: [{ model: models.Action, where: { projectId: project.id } }]
+        });
+        
+        const isTriggered = action.actB4Threshold === '1' || projectSigned >= projectThreshold;
+        if (!isTriggered) {
+            return res.status(400).json({ 
+                message: "Cannot validate: action is conditioned on project threshold and project has not reached 100%" 
+            });
         }
 
         // Perform validation
