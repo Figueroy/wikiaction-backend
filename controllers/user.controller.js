@@ -687,7 +687,7 @@ async function getPublicProfile(req, res) {
 
         // Get user basic info (no email, no password)
         const user = await models.User.findByPk(userId, {
-            attributes: ["id", "username", "credibilityScore", "createdAt"],
+            attributes: ["id", "username", "credibilityScore", "createdAt", "isBot"],
         });
         if (!user) {
             return res.status(404).json({ message: "User not found" });
