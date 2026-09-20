@@ -704,7 +704,7 @@ async function getPublicProfile(req, res) {
                     include: [{
                         model: models.UserAction,
                         attributes: ["userId", "actionId"],
-                        include: [{ model: models.User, attributes: ["credibilityScore"] }]
+                        include: [{ model: models.User, attributes: ["credibilityScore", "isBot"] }]
                     }]
                 }
             ],

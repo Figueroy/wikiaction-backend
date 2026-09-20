@@ -476,7 +476,7 @@ async function projectSigners(req, res) {
             where: { actionId: actionIds },
             include: [{
                 model: models.User,
-                attributes: ['id', 'username', 'credibilityScore']
+                attributes: ['id', 'username', 'credibilityScore', 'isBot']
             }, {
                 model: models.Action,
                 attributes: ['id', 'title', 'actB4Threshold']
@@ -584,7 +584,7 @@ async function actionSigners(req, res) {
             where: { actionId },
             include: [{
                 model: models.User,
-                attributes: ['id', 'username', 'credibilityScore']
+                attributes: ['id', 'username', 'credibilityScore', 'isBot']
             }],
             order: [['createdAt', 'DESC']],
             raw: true,
@@ -737,7 +737,7 @@ async function remindRealization(req, res) {
             where: { actionId: actionIds, realized: false },
             include: [{
                 model: models.User,
-                attributes: ['id', 'email', 'username', 'language']
+                attributes: ['id', 'email', 'username', 'language', 'isBot']
             }, {
                 model: models.Action,
                 attributes: ['id', 'title']

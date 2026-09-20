@@ -96,7 +96,7 @@ async function readAllProjects(req, res) {
                 model: models.Action,
                 separate: true,
                 attributes: ["id", "peopleNeeded", "actionLocation", "actionAddress", "tags", "isPaid", "payDescription", "translations", "skills"],
-                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username"] }] }]
+                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }]
             }, {
                 model: models.Project,
                 as: "SubProjects",
@@ -113,11 +113,11 @@ async function readAllProjects(req, res) {
                 required: false
             }, {
                 model: models.User,
-                attributes: ["username"]
+                attributes: ["username", "isBot"]
             }, {
                 model: models.User,
                 as: "DelegatedUser",
-                attributes: ["username"]
+                attributes: ["username", "isBot"]
             }]
         });
         if (!allProjects || allProjects.length === 0)
@@ -162,14 +162,14 @@ async function readOneProjectById(req, res) {
             where: { id },
             include: [{
                 model: models.Action,
-                include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username"] }] }]
+                include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }]
             }, {
                 model: models.User,
-                attributes: ["username"]
+                attributes: ["username", "isBot"]
             }, {
                 model: models.User,
                 as: "DelegatedUser",
-                attributes: ["username"]
+                attributes: ["username", "isBot"]
             }, {
                 model: models.Project,
                 as: "SubProjects",
@@ -335,8 +335,8 @@ async function readProjectsByUserId(req, res) {
         const projects = await models.Project.findAll({
             where: { userId: userData.id },
             include: [
-                { model: models.User, attributes: ["username"] },
-                { model: models.Action, include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username"] }] }] }
+                { model: models.User, attributes: ["username", "isBot"] },
+                { model: models.Action, include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }] }
             ]
         });
         return res.status(200).json({ message: "Projects by user retrieved successfully", projects });
@@ -452,7 +452,7 @@ async function getSignerMap(req, res) {
                 include: [{
                     model: models.UserAction,
                     attributes: ["userId", "actionId"],
-                    include: [{ model: models.User, attributes: ["id", "username", "postalCode"] }]
+                    include: [{ model: models.User, attributes: ["id", "username", "postalCode", "isBot"] }]
                 }]
             }]
         });
@@ -573,7 +573,7 @@ async function getMapMarkers(req, res) {
                 model: models.Action,
                 attributes: ["id", "title", "peopleNeeded", "tags", "isPaid", "payDescription", "actionLocation", "actionAddress"],
                 include: [{ model: models.UserAction, attributes: ["userId", "actionId"],
-                    include: [{ model: models.User, attributes: ["credibilityScore"] }]
+                    include: [{ model: models.User, attributes: ["credibilityScore", "isBot"] }]
                 }]
             }],
             order: [["createdAt", "DESC"]],
@@ -745,8 +745,8 @@ async function getListData(req, res) {
                     include: [{ model: models.Action, attributes: ["id", "isPaid"] }],
                 },
                 { model: models.Project, as: "ParentProject", required: false, attributes: ["id", "title", "scope"] },
-                { model: models.User, attributes: ["username"] },
-                { model: models.User, as: "DelegatedUser", required: false, attributes: ["username"] },
+                { model: models.User, attributes: ["username", "isBot"] },
+                { model: models.User, as: "DelegatedUser", required: false, attributes: ["username", "isBot"] },
             ],
         });
 
@@ -1084,7 +1084,7 @@ async function searchActions(req, res) {
                 model: models.Project,
                 where: { isPublished: true },
                 attributes: ['id', 'title', 'scope', 'location', 'labels'],
-                include: [{ model: models.User, attributes: ['username'] }]
+                include: [{ model: models.User, attributes: ['username', 'isBot'] }]
             }],
             order: [['createdAt', 'DESC']]
         });

@@ -63,7 +63,7 @@ exports.conversations = async (req, res) => {
         if (partnerIds.length > 0) {
             const partners = await models.User.findAll({
                 where: { id: { [Op.in]: partnerIds } },
-                attributes: ["id", "username", "credibilityScore"],
+                attributes: ["id", "username", "credibilityScore", "isBot"],
             });
             const credibilityMap = {};
             for (const p of partners) {
@@ -200,7 +200,7 @@ exports.conversationWith = async (req, res) => {
             }
         );
 
-        const partner = await models.User.findByPk(otherId, { attributes: ["id", "username"] });
+        const partner = await models.User.findByPk(otherId, { attributes: ["id", "username", "isBot"] });
         return res.status(200).json({
             partner: partner ? { id: partner.id, username: partner.username } : null,
             messages,
@@ -224,7 +224,7 @@ exports.searchUsers = async (req, res) => {
                 username: { [Op.iLike]: "%" + q + "%" },
                 id: { [Op.ne]: myId },
             },
-            attributes: ["id", "username"],
+            attributes: ["id", "username", "isBot"],
             limit: 20,
             order: [["username", "ASC"]],
         });

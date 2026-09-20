@@ -75,7 +75,7 @@ async function getComments(req, res) {
     const comments = await models.Comment.findAll({
         where: { projectId, status: "Approved" },
         include: [
-            { model: models.User, attributes: ["id", "username", "email"] },
+            { model: models.User, attributes: ["id", "username", "email", "isBot"] },
             { model: models.CommentVote, attributes: ["value", "userId"] },
         ],
     });
