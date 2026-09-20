@@ -606,14 +606,33 @@ async function getMapMarkers(req, res) {
         }
 
         const markers = [];
+        const pending = [];
         for (const p of projects) {
             const loc = p.location || "";
             if (!loc || loc === "Online / Worldwide") {
                 markers.push({ id: p.id, title: p.title, description: p.description, scope: p.scope, collection: p.collection, isLaunched: p.isLaunched, location: loc, lat: null, lon: null, actions: (p.Actions||[]).length });
                 continue;
             }
-            const geo = await geocode(loc);
+            // Ne JAMAIS bloquer la reponse sur le geocodage Nominatim (limite 1 req/s).
+            // Lieu deja en cache -> coordonnees immediates. Lieu inconnu -> marqueur sans
+            // coordonnees tout de suite, geocodage lance en tache de fond pour les appels suivants.
+            let geo = null;
+            if (_geocodeCache.has(loc)) {
+                geo = _geocodeCache.get(loc);
+            } else {
+                pending.push(loc);
+            }
             markers.push({ id: p.id, title: p.title, description: p.description, scope: p.scope, collection: p.collection, isLaunched: p.isLaunched, location: loc, lat: geo ? geo.lat : null, lon: geo ? geo.lon : null, actions: (p.Actions||[]).length });
+        }
+        if (pending.length) {
+            const seen = new Set();
+            (async () => {
+                for (const loc of pending) {
+                    if (seen.has(loc)) continue;
+                    seen.add(loc);
+                    try { await geocode(loc); } catch(e) {}
+                }
+            })();
         }
         return res.status(200).json({ markers });
     } catch(error) {

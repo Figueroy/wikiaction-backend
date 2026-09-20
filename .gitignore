@@ -24,4 +24,3 @@ add_col.js
 migrate_skills.js
 
 # Geocode cache
-geocode_cache.json

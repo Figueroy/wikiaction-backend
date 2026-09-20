@@ -1,0 +1,254 @@
+{
+ "Viaduc Van Horne, Mile End / Rosemont, Montréal": null,
+ "Plateau Mont-Royal, Montréal": {
+  "lat": 45.5260678,
+  "lon": -73.5977517
+ },
+ "Montréal — Plateau-Mont-Royal": {
+  "lat": 45.5245985,
+  "lon": -73.5816468
+ },
+ "Montréal": {
+  "lat": 45.5031824,
+  "lon": -73.5698065
+ },
+ "Costa Rica": {
+  "lat": 10.2735633,
+  "lon": -84.0739102
+ },
+ "Monde italophone": null,
+ "Monde hispanophone": null,
+ "Monde anglophone": {
+  "lat": 48.8504638,
+  "lon": 2.3418472
+ },
+ "Monde francophone": null,
+ "Montréal, Mont Royal": {
+  "lat": 45.5085881,
+  "lon": -73.5897111
+ },
+ "Montréal, Québec": {
+  "lat": 45.5031824,
+  "lon": -73.5698065
+ },
+ "Montréal — 30 quartiers": null,
+ "Parc La Fontaine, Plateau Mont-Royal, Montréal": {
+  "lat": 45.5262562,
+  "lon": -73.5689672
+ },
+ "Mile End / Plateau, Montréal": {
+  "lat": 45.5260678,
+  "lon": -73.5977517
+ },
+ "Région de Québec": {
+  "lat": 45.5098634,
+  "lon": -73.5693377
+ },
+ "FSA:H8S": {
+  "lat": 45.433678,
+  "lon": -73.683749
+ },
+ "FSA:G7B": {
+  "lat": 37.6056575,
+  "lon": -82.3243095
+ },
+ "FSA:G2A": {
+  "lat": 37.6056575,
+  "lon": -82.3243095
+ },
+ "FSA:H9A": {
+  "lat": 43.6812733,
+  "lon": -79.6040551
+ },
+ "FSA:G2K": {
+  "lat": 45.5343599,
+  "lon": -73.6179698
+ },
+ "FSA:J3B": {
+  "lat": 45.3110021,
+  "lon": -73.2663406
+ },
+ "FSA:G2B": {
+  "lat": 37.6056575,
+  "lon": -82.3243095
+ },
+ "FSA:G9B": {
+  "lat": 37.6056575,
+  "lon": -82.3243095
+ },
+ "FSA:J5A": {
+  "lat": 49.2664825,
+  "lon": -121.6327367
+ },
+ "FSA:G2G": {
+  "lat": 43.7536565,
+  "lon": -81.7142857
+ },
+ "FSA:J0K": {
+  "lat": 45.9955678,
+  "lon": -73.4580655
+ },
+ "FSA:J3A": {
+  "lat": 37.6056575,
+  "lon": -82.3243095
+ },
+ "FSA:G2C": {
+  "lat": 37.6056575,
+  "lon": -82.3243095
+ },
+ "FSA:G9A": {
+  "lat": 37.6056575,
+  "lon": -82.3243095
+ },
+ "Canada": {
+  "lat": 61.0666922,
+  "lon": -107.991707
+ },
+ "Québec, Canada": {
+  "lat": 52.4760892,
+  "lon": -71.8258668
+ },
+ "Grandes Plaines (USA), Pampa (Argentine), Steppes (Asie centrale)": null,
+ "En ligne / Mondial": null,
+ "Afrique subsaharienne, Cerrado brésilien, Australie nord": null,
+ "Canada, Scandinavie, Sibérie": null,
+ "Amazonie, Congo, Asie du Sud-Est": null,
+ "France, Canada, États-Unis": null,
+ "Monde": {
+  "lat": 0.5390647,
+  "lon": 32.1450213
+ },
+ "Monde (forêts citoyennes)": null,
+ "Australie aride (intérieur australien)": null,
+ "Mangroves tropicales (Asie Sud, Afrique Ouest, Caraïbes)": null,
+ "Boréal (Canada, Scandinavie, Russie)": null,
+ "Gobi / Chine nord (Mongolie-Intérieure, Gansu, Mongolie)": null,
+ "Europe (France, Allemagne, Pologne, Roumanie, UK)": null,
+ "Méditerranée (France sud, Espagne, Italie, Grèce, Maroc)": null,
+ "Asie du Sud-Est (Indonésie, Malaisie, Thaïlande, Vietnam)": null,
+ "Bassin du Congo (RDC, Cameroun, Gabon)": null,
+ "Amazonie (Brésil, Pérou, Colombie)": null,
+ "Sahel (Sénégal → Djibouti)": null,
+ "Andalousie, Espagne": {
+  "lat": 37.3399964,
+  "lon": -4.5811614
+ },
+ "Atlantique Nord": {
+  "lat": 51.0112423,
+  "lon": 2.1774303
+ },
+ "Atlantique Nord (Norvège à Terre-Neuve)": null,
+ "Camargue, France": {
+  "lat": 44.0495211,
+  "lon": -0.0477299
+ },
+ "Caraïbes": {
+  "lat": 15.0000001,
+  "lon": -75.0000001
+ },
+ "Cerrado, Brésil": {
+  "lat": -20.0066519,
+  "lon": -45.9766719
+ },
+ "Everglades, Floride, USA": {
+  "lat": 25.3679443,
+  "lon": -80.8783066
+ },
+ "Île-de-France, France": {
+  "lat": 48.6443057,
+  "lon": 2.7537863
+ },
+ "Loreto et Madre de Dios, Pérou": null,
+ "Loreto, Pérou": {
+  "lat": -5.0,
+  "lon": -75.0
+ },
+ "Massif Central, France": {
+  "lat": 45.4120086,
+  "lon": 2.8170727
+ },
+ "Méditerranée": {
+  "lat": 35.0000035,
+  "lon": 19.9999957
+ },
+ "Mexico, Mexique": {
+  "lat": 19.3207722,
+  "lon": -99.1514678
+ },
+ "Mongolie": {
+  "lat": 46.8250388,
+  "lon": 103.8499736
+ },
+ "Mongolie (bordure du Gobi)": null,
+ "Montréal, Québec, Canada": {
+  "lat": 45.5031824,
+  "lon": -73.5698065
+ },
+ "Niger": {
+  "lat": 17.7356214,
+  "lon": 9.3238432
+ },
+ "Nord-du-Québec, Canada": {
+  "lat": 55.7543435,
+  "lon": -70.3894001
+ },
+ "Norvège, Suède, Finlande": null,
+ "Océan Indien": {
+  "lat": -9.9999999,
+  "lon": 69.9999999
+ },
+ "Pacifique Nord": {
+  "lat": 50.2817909,
+  "lon": 3.981728
+ },
+ "Pampa, Argentine": {
+  "lat": -38.9383361,
+  "lon": -69.2399528
+ },
+ "Pantanal, Brésil": {
+  "lat": -17.6750684,
+  "lon": -57.4553363
+ },
+ "Pará, Brésil": {
+  "lat": -4.7493933,
+  "lon": -52.8973006
+ },
+ "Paris, France": {
+  "lat": 48.8534951,
+  "lon": 2.3483915
+ },
+ "Provence, France": {
+  "lat": 44.0580563,
+  "lon": 6.0638506
+ },
+ "Province de l'Équateur, RDC": null,
+ "Quartier Portugais, Montréal": null,
+ "Queensland / NSW, Australie": {
+  "lat": -30.2920682,
+  "lon": 153.1241682
+ },
+ "Sabah et Sarawak, Malaisie": null,
+ "Saskatchewan, Canada": {
+  "lat": 55.5321257,
+  "lon": -106.141224
+ },
+ "Serengeti, Tanzanie": {
+  "lat": -1.962263,
+  "lon": 34.7690573
+ },
+ "Sibérie, Russie": {
+  "lat": 62.0,
+  "lon": 76.0
+ },
+ "Suède, Finlande, Norvège": null,
+ "Sundarbans, Bangladesh": {
+  "lat": 22.0239887,
+  "lon": 89.3136036
+ },
+ "Tokyo, Japon": {
+  "lat": 35.6768601,
+  "lon": 139.7638947
+ },
+ "Triangle de corail (Indonésie/Philippines/Papouasie)": null,
+ "Zones d'upwelling (Chili, Californie, Afrique du Sud)": null
+}
