@@ -751,7 +751,7 @@ async function getListData(req, res) {
         });
 
         const actions = await models.Action.findAll({
-            attributes: ["id", "projectId", "peopleNeeded", "engagementUnit"],
+            attributes: ["id", "projectId", "peopleNeeded", "engagementUnit", "isPaid"],
             raw: true,
         });
 
@@ -778,10 +778,11 @@ async function getListData(req, res) {
         const byProject = new Map();
         for (const a of actions) {
             const c = counts.get(a.id) || { cnt: 0, qty: 0, w: 0 };
-            const cur = byProject.get(a.projectId) || { signers: 0, needed: 0, weighted: 0 };
+            const cur = byProject.get(a.projectId) || { signers: 0, needed: 0, weighted: 0, hasPaid: false };
             cur.signers += a.engagementUnit ? c.qty : c.cnt;
             cur.needed += (a.peopleNeeded || 0);
             cur.weighted += c.w;
+            if (a.isPaid) cur.hasPaid = true;
             byProject.set(a.projectId, cur);
         }
 
@@ -803,7 +804,7 @@ async function getListData(req, res) {
 
         const out = projects.map((p) => {
             const j = p.toJSON();
-            const agg = byProject.get(j.id) || { signers: 0, needed: 0, weighted: 0 };
+            const agg = byProject.get(j.id) || { signers: 0, needed: 0, weighted: 0, hasPaid: false };
             const v = voteMap.get(j.id) || { score: 0, cnt: 0 };
             let tr = null;
             if (j.translations && typeof j.translations === "object") {
@@ -833,6 +834,7 @@ async function getListData(req, res) {
                 signers: agg.signers,
                 needed: agg.needed,
                 weighted: agg.weighted,
+                hasPaid: !!agg.hasPaid,
                 voteScore: v.score,
                 voteCount: v.cnt,
                 userVote: userVotes.get(j.id) || 0,
