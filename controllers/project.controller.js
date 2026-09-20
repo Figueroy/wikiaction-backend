@@ -94,13 +94,15 @@ async function readAllProjects(req, res) {
             order: [['createdAt', 'DESC']],
             include: [{
                 model: models.Action,
+                separate: true,
                 attributes: ["id", "peopleNeeded", "actionLocation", "actionAddress", "tags", "isPaid", "payDescription", "translations", "skills"],
-                include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username"] }] }]
+                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username"] }] }]
             }, {
                 model: models.Project,
                 as: "SubProjects",
+                separate: true,
                 attributes: ["id", "title", "scope", "location", "labels", "solutionPercent", "isPublished", "isLaunched"],
-                include: [{ model: models.Action, attributes: ["id", "isPaid", "payDescription", "peopleNeeded", "skills"] }],
+                include: [{ model: models.Action, separate: true, attributes: ["id", "isPaid", "payDescription", "peopleNeeded", "skills"] }],
                 where: { isPublished: true },
                 required: false
             },
