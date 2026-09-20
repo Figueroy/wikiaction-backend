@@ -30,6 +30,11 @@ module.exports = (sequelize, DataTypes) => {
             language: { type: DataTypes.STRING, allowNull: false }, // has to be english or french
             otpExpiresAt: { type: DataTypes.DATE, allowNull: true }, // Expiration timestamp
             postalCode: { type: DataTypes.STRING(20), allowNull: true },
+            isBot: {
+                type: DataTypes.BOOLEAN,
+                allowNull: false,
+                defaultValue: false
+            },
             credibilityScore: {
                 type: DataTypes.FLOAT,
                 allowNull: false,

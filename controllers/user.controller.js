@@ -24,6 +24,7 @@ async function signUp(req, res) {
             password: plainTextPwd,
             language,
             postalCode,
+            isBot,
         } = req.body;
         const email = rawEmail?.toLowerCase(); // normalize email
 
@@ -83,6 +84,7 @@ async function signUp(req, res) {
             password: hashedPassword,
             language,
             postalCode: postalCode || null,
+            isBot: isBot || false,
         });
 
         // Generate JWT with user ID
@@ -91,6 +93,7 @@ async function signUp(req, res) {
                 id: newUser.id,
                 username: newUser.username,
                 email: newUser.email,
+                isBot: newUser.isBot,
             },
             process.env.JWTKEY,
             { expiresIn: "30d" }
@@ -160,14 +163,14 @@ async function logIn(req, res) {
 
         // Generate JWT with user ID
         const token = jwt.sign(
-            { id: user.id, username: user.username, email: user.email },
+            { id: user.id, username: user.username, email: user.email, isBot: user.isBot },
             process.env.JWTKEY,
             { expiresIn: "30d" }
         );
 
         return res.status(200).json({
             message: "Login successful",
-            user: { id: user.id, username: user.username, email: user.email },
+            user: { id: user.id, username: user.username, email: user.email, isBot: user.isBot },
             token,
         });
     } catch (error) {
@@ -213,6 +216,7 @@ async function returnUserData(req, res) {
                 email: user.email,
                 language: user.language,
                 postalCode: user.postalCode,
+                isBot: user.isBot,
                 credibilityScore: user.credibilityScore || 1.0,
             },
         });
@@ -357,6 +361,7 @@ async function resetUsername(req, res) {
                 id: updatedUser.id,
                 username: updatedUser.username,
                 email: updatedUser.email,
+                isBot: updatedUser.isBot,
             },
             process.env.JWTKEY,
             { expiresIn: "30d" }
@@ -368,6 +373,7 @@ async function resetUsername(req, res) {
                 id: updatedUser.id,
                 username: updatedUser.username,
                 email: updatedUser.email,
+                isBot: updatedUser.isBot,
             },
             token,
         });
@@ -485,6 +491,7 @@ async function resetPasswordNoOTP(req, res) {
                 id: updatedUser.id,
                 username: updatedUser.username,
                 email: updatedUser.email,
+                isBot: updatedUser.isBot,
             },
             process.env.JWTKEY,
             { expiresIn: "30d" }
@@ -496,6 +503,7 @@ async function resetPasswordNoOTP(req, res) {
                 id: updatedUser.id,
                 username: updatedUser.username,
                 email: updatedUser.email,
+                isBot: updatedUser.isBot,
             },
             token,
         });
@@ -637,7 +645,7 @@ async function getCredibility(req, res) {
             return res.status(400).json({ message: "userId is required" });
         }
         const user = await models.User.findByPk(userId, {
-            attributes: ['id', 'username', 'credibilityScore']
+            attributes: ['id', 'username', 'credibilityScore', 'isBot']
         });
         if (!user) {
             return res.status(404).json({ message: "User not found" });
@@ -645,7 +653,8 @@ async function getCredibility(req, res) {
         return res.status(200).json({
             id: user.id,
             username: user.username,
-            credibilityScore: user.credibilityScore || 1.0,
+            credibilityScore: user.credibilityScore,
+            isBot: user.isBot || false || 1.0,
         });
     } catch (error) {
         console.error("getCredibility error:", error);
@@ -746,7 +755,8 @@ async function getPublicProfile(req, res) {
         return res.status(200).json({
             id: user.id,
             username: user.username,
-            credibilityScore: user.credibilityScore || 1.0,
+                credibilityScore: user.credibilityScore || 1.0,
+                isBot: user.isBot || false,
             memberSince: user.createdAt,
             isOwnProfile,
             projectsCreated,
