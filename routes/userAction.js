@@ -39,6 +39,12 @@ router.post(
     userActionController.togglePrivate
 );
 
+router.post(
+    "/validateAction",
+    checkAuthMiddleware.checkAuth,
+    userActionController.validateAction
+);
+
 router.get(
     "/actionSigners",
     
