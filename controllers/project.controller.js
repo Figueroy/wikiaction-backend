@@ -663,7 +663,7 @@ async function getBubbleData(req, res) {
         const rows = await models.UserAction.findAll({
             attributes: [
                 "actionId",
-                [S.fn("COUNT", S.col("id")), "cnt"],
+                [S.fn("COUNT", S.literal("*")), "cnt"],
                 [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("quantity"), 0), 1)), "qty"],
             ],
             group: ["actionId"],
