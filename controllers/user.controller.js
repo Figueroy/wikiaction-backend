@@ -50,7 +50,7 @@ async function signUp(req, res) {
         if (!validatePassword(plainTextPwd)) {
             return res.status(400).json({
                 message:
-                    "Password must be at least 8 characters long and contain uppercase, lowercase, number, and special character",
+                    "Password must be at least 8 characters long",
             });
         }
 
@@ -462,7 +462,7 @@ async function resetPasswordNoOTP(req, res) {
         if (!validatePassword(newPassword)) {
             return res.status(400).json({
                 message:
-                    "Password must be at least 8 characters long and contain uppercase, lowercase, number, and special character",
+                    "Password must be at least 8 characters long",
             });
         }
 
@@ -604,7 +604,7 @@ async function resetPassword(req, res) {
         if (!validatePassword(newPassword)) {
             return res.status(400).json({
                 message:
-                    "Password must be at least 8 characters long and contain uppercase, lowercase, number, and special character",
+                    "Password must be at least 8 characters long",
             });
         }
 
@@ -860,7 +860,7 @@ async function changePassword(req, res) {
 
         if (!validatePassword(newPassword)) {
             return res.status(400).json({
-                message: "Password must be at least 8 characters with uppercase, lowercase, number, and special character",
+                message: "Password must be at least 8 characters long",
             });
         }
 
