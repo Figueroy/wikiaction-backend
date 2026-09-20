@@ -718,6 +718,141 @@ async function getBubbleData(req, res) {
     }
 }
 
+// -- Endpoint ALLEGE pour la liste des projets (/projects) --
+// Meme principe que bubbleData : les 86k engagements sont agreges en SQL au lieu
+// d'etre renvoyes en detail (~19 Mo). Les traductions sont reduites a
+// title + description, les seuls champs utilises par la liste.
+// Fidelite : needed avec `|| 0` (comme loadProjects, alors que le graphique utilise `|| 1`),
+// weighted = somme des credibilityScore (weightedSigned du frontend), userVote defaut 0.
+async function getListData(req, res) {
+    try {
+        const S = models.sequelize;
+        const userId = req.query.userId ? parseInt(req.query.userId) : null;
+
+        const projects = await models.Project.findAll({
+            where: { isPublished: true },
+            order: [["createdAt", "DESC"]],
+            attributes: ["id", "title", "description", "translations", "scope", "location", "labels",
+                         "isLaunched", "collection", "solutionPercent", "createdAt"],
+            include: [
+                {
+                    model: models.Project,
+                    as: "SubProjects",
+                    separate: true,
+                    required: false,
+                    where: { isPublished: true },
+                    attributes: ["id"],
+                    include: [{ model: models.Action, attributes: ["id", "isPaid"] }],
+                },
+                { model: models.Project, as: "ParentProject", required: false, attributes: ["id", "title", "scope"] },
+                { model: models.User, attributes: ["username"] },
+                { model: models.User, as: "DelegatedUser", required: false, attributes: ["username"] },
+            ],
+        });
+
+        const actions = await models.Action.findAll({
+            attributes: ["id", "projectId", "peopleNeeded", "engagementUnit"],
+            raw: true,
+        });
+
+        const rows = await models.UserAction.findAll({
+            attributes: [
+                "actionId",
+                [S.fn("COUNT", S.literal("*")), "cnt"],
+                [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("quantity"), 0), 1)), "qty"],
+                [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("User.credibilityScore"), 0), 1)), "wsum"],
+            ],
+            include: [{ model: models.User, attributes: [] }],
+            group: [S.col("UserAction.actionId")],
+            raw: true,
+        });
+        const counts = new Map();
+        for (const r of rows) {
+            counts.set(r.actionId, {
+                cnt: parseInt(r.cnt, 10) || 0,
+                qty: parseInt(r.qty, 10) || 0,
+                w: parseFloat(r.wsum) || 0,
+            });
+        }
+
+        const byProject = new Map();
+        for (const a of actions) {
+            const c = counts.get(a.id) || { cnt: 0, qty: 0, w: 0 };
+            const cur = byProject.get(a.projectId) || { signers: 0, needed: 0, weighted: 0 };
+            cur.signers += a.engagementUnit ? c.qty : c.cnt;
+            cur.needed += (a.peopleNeeded || 0);
+            cur.weighted += c.w;
+            byProject.set(a.projectId, cur);
+        }
+
+        const voteRows = await models.ProjectVote.findAll({
+            attributes: ["projectId", [S.fn("SUM", S.col("value")), "score"], [S.fn("COUNT", S.literal("*")), "cnt"]],
+            group: ["projectId"],
+            raw: true,
+        });
+        const voteMap = new Map();
+        for (const v of voteRows) {
+            voteMap.set(v.projectId, { score: parseInt(v.score, 10) || 0, cnt: parseInt(v.cnt, 10) || 0 });
+        }
+
+        const userVotes = new Map();
+        if (userId) {
+            const uv = await models.ProjectVote.findAll({ where: { userId }, raw: true });
+            for (const v of uv) userVotes.set(v.projectId, v.value);
+        }
+
+        const out = projects.map((p) => {
+            const j = p.toJSON();
+            const agg = byProject.get(j.id) || { signers: 0, needed: 0, weighted: 0 };
+            const v = voteMap.get(j.id) || { score: 0, cnt: 0 };
+            let tr = null;
+            if (j.translations && typeof j.translations === "object") {
+                tr = {};
+                for (const lang of Object.keys(j.translations)) {
+                    const t = j.translations[lang];
+                    if (t && typeof t === "object") {
+                        const o = {};
+                        if (t.title) o.title = t.title;
+                        if (t.description) o.description = t.description;
+                        if (Object.keys(o).length) tr[lang] = o;
+                    }
+                }
+            }
+            return {
+                id: j.id,
+                title: j.title,
+                description: j.description,
+                translations: tr,
+                scope: j.scope,
+                location: j.location,
+                labels: j.labels,
+                isLaunched: j.isLaunched,
+                collection: j.collection,
+                solutionPercent: j.solutionPercent,
+                createdAt: j.createdAt,
+                signers: agg.signers,
+                needed: agg.needed,
+                weighted: agg.weighted,
+                voteScore: v.score,
+                voteCount: v.cnt,
+                userVote: userVotes.get(j.id) || 0,
+                ParentProject: j.ParentProject || null,
+                SubProjects: (j.SubProjects || []).map((sp) => ({
+                    id: sp.id,
+                    Actions: (sp.Actions || []).map((a) => ({ isPaid: !!a.isPaid })),
+                })),
+                User: j.User || null,
+                DelegatedUser: j.DelegatedUser || null,
+            };
+        });
+
+        return res.status(200).json({ projects: out });
+    } catch (error) {
+        console.error("getListData error:", error);
+        return res.status(500).json({ message: error.message });
+    }
+}
+
 
 // Vote on a project: 1 = upvote, -1 = downvote, 0 = remove
 async function voteProject(req, res) {
@@ -988,5 +1123,6 @@ module.exports = {
     getSignerMap,
     getMapMarkers,
     getBubbleData,
+    getListData,
     voteProject,
 };
