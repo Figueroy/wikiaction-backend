@@ -486,10 +486,30 @@ async function projectSigners(req, res) {
             nest: true
         });
 
-        // Calculate project threshold (100% of total needed)
-        const projectThreshold = project.Actions.reduce((sum, a) => sum + a.peopleNeeded, 0);
-        const projectSigned = new Set(userActions.map(ua => ua.userId)).size;
-        const projectReached100 = projectSigned >= projectThreshold;
+        // Progression PAR ACTION : une action est declenchee quand SES engagements
+        // atteignent SON seuil (SUM(quantity) si unite d'engagement, COUNT sinon).
+        // Le seuil global du projet ne doit jamais declencher la validation d'une action
+        // encore vide (ex. yoga : projet a 100 % mais 3 actions sur 7 sans personne).
+        const actionMeta = new Map(project.Actions.map(a => [a.id, a]));
+        const actionCounts = new Map();
+        for (const ua of userActions) {
+            const c = actionCounts.get(ua.actionId) || { cnt: 0, qty: 0 };
+            c.cnt += 1;
+            c.qty += (ua.quantity || 1);
+            actionCounts.set(ua.actionId, c);
+        }
+        const actionEngaged = (actionId) => {
+            const meta = actionMeta.get(actionId);
+            const c = actionCounts.get(actionId) || { cnt: 0, qty: 0 };
+            return meta && meta.engagementUnit ? c.qty : c.cnt;
+        };
+        const actionMet = (actionId) => {
+            const meta = actionMeta.get(actionId);
+            if (!meta) return false;
+            const needed = meta.peopleNeeded || 0;
+            if (needed <= 0) return true;
+            return actionEngaged(actionId) >= needed;
+        };
 
         // Group by user, collecting actions
         const userMap = new Map();
@@ -509,8 +529,8 @@ async function projectSigners(req, res) {
             const actionTitle = ua.Action.title;
             const existing = user.actions.find(a => a.title === actionTitle);
             if (!existing) {
-                // isTriggered = actB4Threshold is '1' OR project reached 100%
-                const isTriggered = ua.Action.actB4Threshold === '1' || projectReached100;
+                // isTriggered = actB4Threshold is '1' OR CETTE action a atteint son propre seuil
+                const isTriggered = ua.Action.actB4Threshold === '1' || actionMet(ua.actionId);
                 user.actions.push({
                     title: actionTitle,
                     actionId: ua.actionId,
@@ -531,7 +551,15 @@ async function projectSigners(req, res) {
             new Date(b.signedAt) - new Date(a.signedAt)
         );
 
-        return res.status(200).json({ projectTitle: project.title, signers });
+        const actionsTotal = project.Actions.filter(a => (a.peopleNeeded || 0) > 0).length;
+        const actionsMetCount = project.Actions.filter(a => (a.peopleNeeded || 0) > 0 && actionMet(a.id)).length;
+        return res.status(200).json({
+            projectTitle: project.title,
+            signers,
+            actionsMet: actionsMetCount,
+            actionsTotal,
+            allActionsMet: actionsTotal > 0 && actionsMetCount === actionsTotal,
+        });
     } catch (error) {
         console.error("projectSigners error:", error);
         return res.status(500).json({ message: error.message });

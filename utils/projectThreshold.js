@@ -121,4 +121,55 @@ async function getChildContribution(childProjectId, parentProjectId) {
     return Math.round((childThreshold / parentThreshold) * 100);
 }
 
-module.exports = { calculateProjectThreshold, getProjectProgress, getChildContribution };
+/**
+ * Progression ACTION PAR ACTION : une action est "declenchee" quand ses engagements
+ * atteignent son propre seuil (SUM(quantity) si unite, COUNT sinon).
+ *
+ * C'est la condition de lancement d'un projet : chaque action doit avoir atteint son
+ * seuil. Le seuil global (somme) ne suffit pas — il masque les actions a 0
+ * (ex. yoga : 60 engages / 36 => 100 % alors que 3 actions sur 7 etaient a 0).
+ *
+ * Un depassement de capacite ne se traduit pas par un seuil plus grand mais par un
+ * projet bis / une antenne.
+ *
+ * @param {string} projectId
+ * @returns {{actions: Array, actionsTotal: number, actionsMet: number, allMet: boolean, unmet: Array}}
+ */
+function computeActionsProgress(actions) {
+    const rows = (actions || []).map((a) => {
+        const uas = a.UserActions || [];
+        const engaged = uas.reduce((s, ua) => s + (a.engagementUnit ? (ua.quantity || 1) : 1), 0);
+        const needed = a.peopleNeeded || 0;
+        return {
+            id: a.id,
+            title: a.title,
+            needed,
+            engaged,
+            // seuil absent (needed = 0) : on ne peut pas le declencher, mais ca ne bloque pas
+            met: needed > 0 ? engaged >= needed : true,
+            actB4Threshold: a.actB4Threshold,
+        };
+    });
+    const blocking = rows.filter((r) => r.needed > 0);
+    const actionsMet = blocking.filter((r) => r.met).length;
+    return {
+        actions: rows,
+        actionsTotal: blocking.length,
+        actionsMet,
+        allMet: blocking.length > 0 && actionsMet === blocking.length,
+        unmet: blocking.filter((r) => !r.met).map((r) => ({ id: r.id, title: r.title, engaged: r.engaged, needed: r.needed })),
+    };
+}
+
+async function getActionsProgress(projectId) {
+    const project = await models.Project.findByPk(projectId, {
+        include: [{
+            model: models.Action,
+            include: [{ model: models.UserAction, attributes: ['quantity'] }]
+        }]
+    });
+    if (!project) throw new Error('Project not found: ' + projectId);
+    return computeActionsProgress(project.Actions);
+}
+
+module.exports = { calculateProjectThreshold, getProjectProgress, getChildContribution, computeActionsProgress, getActionsProgress };
