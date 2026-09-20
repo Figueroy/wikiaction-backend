@@ -167,9 +167,12 @@ async function sendEmail(params) {
         return;
     }
     try {
-        await apiInstance.sendTransacEmail(params);
+        const sent = await apiInstance.sendTransacEmail(params);
+        console.log("[EMAIL] Sent OK:", params.to && params.to[0] ? params.to[0].email : "", sent && sent.messageId ? sent.messageId : "");
     } catch (e) {
-        console.log("[EMAIL] Send failed:", e.message);
+        // Logguer le corps complet: Brevo y inclut l'IP sortante a autoriser
+        console.log("[EMAIL] Send failed:", e.message,
+            JSON.stringify((e.response && (e.response.body || e.response.text)) || ""));
     }
 }
 
