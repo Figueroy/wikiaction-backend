@@ -45,6 +45,7 @@ router.post(
 
 router.get("/signerMap/:id", projectController.getSignerMap);
 router.get("/mapMarkers", projectController.getMapMarkers);
+router.get("/bubbleData", projectController.getBubbleData);
 router.post("/vote", checkAuthMiddleware.checkAuth, projectController.voteProject);
 
 router.post(

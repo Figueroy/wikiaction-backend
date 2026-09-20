@@ -641,6 +641,83 @@ async function getMapMarkers(req, res) {
     }
 }
 
+// -- Endpoint ALLEGE pour le graphique a bulles de l'accueil --
+// Le graphique n'a besoin que du titre traduit, du nombre de signataires et du seuil.
+// /readAllProjects renvoyait ~19 Mo (produit cartesien actions x engagements) pour
+// afficher 21 bulles. Ici : 3 requetes agregees -> quelques centaines de Ko.
+async function getBubbleData(req, res) {
+    try {
+        const S = models.sequelize;
+        const projects = await models.Project.findAll({
+            where: { isPublished: true },
+            attributes: ["id", "title", "translations", "scope", "isLaunched", "collection", "createdAt"],
+        });
+
+        const actions = await models.Action.findAll({
+            attributes: ["id", "projectId", "peopleNeeded", "engagementUnit"],
+            raw: true,
+        });
+
+        // Comptage par action : SUM(quantity) si unite d'engagement, sinon COUNT des engagements.
+        // Fidele a rawSignerCount() du frontend, qui fait `ua.quantity || 1`.
+        const rows = await models.UserAction.findAll({
+            attributes: [
+                "actionId",
+                [S.fn("COUNT", S.col("id")), "cnt"],
+                [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("quantity"), 0), 1)), "qty"],
+            ],
+            group: ["actionId"],
+            raw: true,
+        });
+        const counts = new Map();
+        for (const r of rows) {
+            counts.set(r.actionId, {
+                cnt: parseInt(r.cnt, 10) || 0,
+                qty: parseInt(r.qty, 10) || 0,
+            });
+        }
+
+        const byProject = new Map();
+        for (const a of actions) {
+            const c = counts.get(a.id) || { cnt: 0, qty: 0 };
+            const signers = a.engagementUnit ? c.qty : c.cnt;
+            const cur = byProject.get(a.projectId) || { signers: 0, needed: 0 };
+            cur.signers += signers;
+            cur.needed += (a.peopleNeeded || 1);
+            byProject.set(a.projectId, cur);
+        }
+
+        const out = projects.map((p) => {
+            const agg = byProject.get(p.id) || { signers: 0, needed: 0 };
+            // translations complet pese ~2,2 Ko par projet : on ne garde que les titres
+            let titles = null;
+            if (p.translations && typeof p.translations === "object") {
+                titles = {};
+                for (const lang of Object.keys(p.translations)) {
+                    const t = p.translations[lang];
+                    if (t && typeof t === "object" && t.title) titles[lang] = { title: t.title };
+                }
+            }
+            return {
+                id: p.id,
+                title: p.title,
+                translations: titles,
+                scope: p.scope,
+                isLaunched: p.isLaunched,
+                collection: p.collection,
+                createdAt: p.createdAt,
+                signers: agg.signers,
+                needed: agg.needed,
+            };
+        });
+
+        return res.status(200).json({ projects: out });
+    } catch (error) {
+        console.error("getBubbleData error:", error);
+        return res.status(500).json({ message: error.message });
+    }
+}
+
 
 // Vote on a project: 1 = upvote, -1 = downvote, 0 = remove
 async function voteProject(req, res) {
@@ -910,5 +987,6 @@ module.exports = {
     getSignerMap,
     getSignerMap,
     getMapMarkers,
+    getBubbleData,
     voteProject,
 };
