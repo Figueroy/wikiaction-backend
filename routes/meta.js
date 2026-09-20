@@ -246,4 +246,74 @@ function escapeAttr(str) {
     return str.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/**
+ * GET /meta/llms.txt
+ * llms.txt file for AI agents and LLMs
+ */
+router.get("/llms.txt", async (req, res) => {
+    try {
+        // Count public projects
+        const projectCount = await db.Project.count({ where: { isPublished: true } });
+        
+        const llmsContent = `# Wikiaction.org
+
+## Description
+Wikiaction is a collective action platform where users create and manage community projects. People can create projects, define actions with specific skills needed, and engage by signing up to participate in actions that match their skills.
+
+## Purpose
+- Connect people who want to take collective action on local, regional, national, or international issues
+- Match project needs (skills required) with volunteers who have those skills
+- Track engagement and project progress through participation metrics
+
+## Key Features
+- Project creation with detailed action plans
+- Skill-based volunteer matching
+- Multi-language support (FR, EN, ES, IT, HI)
+- Public project directory with search and filters
+- User messaging system for coordination
+- Engagement tracking and statistics
+
+## Public API Endpoints
+
+### Projects
+- \`GET /project/readAllProjects\` - List all published projects
+- \`GET /project/readOneProjectById/:id\` - Get details of a specific project
+- \`GET /project/mapMarkers\` - Get projects with geolocation data for map display
+
+### Actions
+- \`GET /action/readAllActions\` - List all actions across published projects
+
+### Users
+- \`GET /user/public-profile/:id\` - Get public user profile information
+
+## Project Structure
+- **Projects** have a scope (local, regional, national, international) and location
+- **Actions** are tasks within projects, requiring specific skills and number of participants
+- **Users** can create projects and engage in actions by signing up
+- **Skills** are categories like gardening, coding, teaching, medical, etc.
+
+## Language
+Primary language is French, with full support for English, Spanish, Italian, and Hindi.
+
+## Current Statistics
+- ${projectCount} published projects
+
+## Contact
+For API access or partnership inquiries: contact@wikiaction.org
+
+## Technical Notes
+- API base URL: https://api.wikiaction.org
+- Most endpoints are public and don't require authentication
+- User-specific operations (creating projects, engaging in actions) require JWT authentication
+- Rate limiting applies to prevent abuse
+`;
+
+        res.setHeader("Content-Type", "text/plain; charset=utf-8");
+        res.send(llmsContent);
+    } catch (error) {
+        console.error("Error generating llms.txt:", error);
+        res.status(500).send("Error generating llms.txt");
+    }
+});
+
 module.exports = router;

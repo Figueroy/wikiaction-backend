@@ -17,6 +17,27 @@ async function createProject(req, res) {
         const user = await models.User.findOne({ where: { email: userDataToken.email } });
         if (!user || !user.id || !user.username || !user.email || !user.language)
             return res.status(400).json({ message: "User information is missing" });
+
+        // Require at least 1 engagement on another user's project (bots exempted)
+        if (!user.isBot) {
+            const engagementCount = await models.UserAction.count({
+                include: [{
+                    model: models.Action,
+                    required: true,
+                    include: [{
+                        model: models.Project,
+                        required: true,
+                        where: { userId: { [models.Sequelize.Op.ne]: user.id } }
+                    }]
+                }],
+                where: { userId: user.id }
+            });
+            if (engagementCount === 0) {
+                return res.status(403).json({
+                    message: "Engagez-vous d'abord sur un projet existant pour pouvoir creer le votre"
+                });
+            }
+        }
         if (!title || !description || !solution || !mobilization)
             return res.status(400).json({ message: "All fields are required" });
         if (start && end) {
@@ -94,15 +115,13 @@ async function readAllProjects(req, res) {
             order: [['createdAt', 'DESC']],
             include: [{
                 model: models.Action,
-                separate: true,
                 attributes: ["id", "peopleNeeded", "actionLocation", "actionAddress", "tags", "isPaid", "payDescription", "translations", "skills"],
-                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username"] }] }]
+                include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }]
             }, {
                 model: models.Project,
                 as: "SubProjects",
-                separate: true,
                 attributes: ["id", "title", "scope", "location", "labels", "solutionPercent", "isPublished", "isLaunched"],
-                include: [{ model: models.Action, separate: true, attributes: ["id", "isPaid", "payDescription", "peopleNeeded", "skills"] }],
+                include: [{ model: models.Action, attributes: ["id", "isPaid", "payDescription", "peopleNeeded", "skills"] }],
                 where: { isPublished: true },
                 required: false
             },
@@ -113,11 +132,11 @@ async function readAllProjects(req, res) {
                 required: false
             }, {
                 model: models.User,
-                attributes: ["username"]
+                attributes: ["username", "isBot"]
             }, {
                 model: models.User,
                 as: "DelegatedUser",
-                attributes: ["username"]
+                attributes: ["username", "isBot"]
             }]
         });
         if (!allProjects || allProjects.length === 0)
@@ -162,14 +181,14 @@ async function readOneProjectById(req, res) {
             where: { id },
             include: [{
                 model: models.Action,
-                include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username"] }] }]
+                include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }]
             }, {
                 model: models.User,
-                attributes: ["username"]
+                attributes: ["username", "isBot"]
             }, {
                 model: models.User,
                 as: "DelegatedUser",
-                attributes: ["username"]
+                attributes: ["username", "isBot"]
             }, {
                 model: models.Project,
                 as: "SubProjects",
@@ -335,8 +354,8 @@ async function readProjectsByUserId(req, res) {
         const projects = await models.Project.findAll({
             where: { userId: userData.id },
             include: [
-                { model: models.User, attributes: ["username"] },
-                { model: models.Action, include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username"] }] }] }
+                { model: models.User, attributes: ["username", "isBot"] },
+                { model: models.Action, include: [{ model: models.UserAction, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }] }
             ]
         });
         return res.status(200).json({ message: "Projects by user retrieved successfully", projects });
@@ -573,7 +592,7 @@ async function getMapMarkers(req, res) {
                 model: models.Action,
                 attributes: ["id", "title", "peopleNeeded", "tags", "isPaid", "payDescription", "actionLocation", "actionAddress"],
                 include: [{ model: models.UserAction, attributes: ["userId", "actionId"],
-                    include: [{ model: models.User, attributes: ["credibilityScore"] }]
+                    include: [{ model: models.User, attributes: ["credibilityScore", "isBot"] }]
                 }]
             }],
             order: [["createdAt", "DESC"]],
@@ -606,251 +625,18 @@ async function getMapMarkers(req, res) {
         }
 
         const markers = [];
-        const pending = [];
         for (const p of projects) {
             const loc = p.location || "";
             if (!loc || loc === "Online / Worldwide") {
                 markers.push({ id: p.id, title: p.title, description: p.description, scope: p.scope, collection: p.collection, isLaunched: p.isLaunched, location: loc, lat: null, lon: null, actions: (p.Actions||[]).length });
                 continue;
             }
-            // Ne JAMAIS bloquer la reponse sur le geocodage Nominatim (limite 1 req/s).
-            // Lieu deja en cache -> coordonnees immediates. Lieu inconnu -> marqueur sans
-            // coordonnees tout de suite, geocodage lance en tache de fond pour les appels suivants.
-            let geo = null;
-            if (_geocodeCache.has(loc)) {
-                geo = _geocodeCache.get(loc);
-            } else {
-                pending.push(loc);
-            }
+            const geo = await geocode(loc);
             markers.push({ id: p.id, title: p.title, description: p.description, scope: p.scope, collection: p.collection, isLaunched: p.isLaunched, location: loc, lat: geo ? geo.lat : null, lon: geo ? geo.lon : null, actions: (p.Actions||[]).length });
-        }
-        if (pending.length) {
-            const seen = new Set();
-            (async () => {
-                for (const loc of pending) {
-                    if (seen.has(loc)) continue;
-                    seen.add(loc);
-                    try { await geocode(loc); } catch(e) {}
-                }
-            })();
         }
         return res.status(200).json({ markers });
     } catch(error) {
         console.error("getMapMarkers error:", error);
-        return res.status(500).json({ message: error.message });
-    }
-}
-
-// -- Endpoint ALLEGE pour le graphique a bulles de l'accueil --
-// Le graphique n'a besoin que du titre traduit, du nombre de signataires et du seuil.
-// /readAllProjects renvoyait ~19 Mo (produit cartesien actions x engagements) pour
-// afficher 21 bulles. Ici : 3 requetes agregees -> quelques centaines de Ko.
-async function getBubbleData(req, res) {
-    try {
-        const S = models.sequelize;
-        const projects = await models.Project.findAll({
-            where: { isPublished: true },
-            attributes: ["id", "title", "translations", "scope", "isLaunched", "collection", "createdAt"],
-        });
-
-        const actions = await models.Action.findAll({
-            attributes: ["id", "projectId", "peopleNeeded", "engagementUnit"],
-            raw: true,
-        });
-
-        // Comptage par action : SUM(quantity) si unite d'engagement, sinon COUNT des engagements.
-        // Fidele a rawSignerCount() du frontend, qui fait `ua.quantity || 1`.
-        const rows = await models.UserAction.findAll({
-            attributes: [
-                "actionId",
-                [S.fn("COUNT", S.literal("*")), "cnt"],
-                [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("quantity"), 0), 1)), "qty"],
-            ],
-            group: ["actionId"],
-            raw: true,
-        });
-        const counts = new Map();
-        for (const r of rows) {
-            counts.set(r.actionId, {
-                cnt: parseInt(r.cnt, 10) || 0,
-                qty: parseInt(r.qty, 10) || 0,
-            });
-        }
-
-        const byProject = new Map();
-        for (const a of actions) {
-            const c = counts.get(a.id) || { cnt: 0, qty: 0 };
-            const signers = a.engagementUnit ? c.qty : c.cnt;
-            const cur = byProject.get(a.projectId) || { signers: 0, needed: 0 };
-            cur.signers += signers;
-            cur.needed += (a.peopleNeeded || 1);
-            byProject.set(a.projectId, cur);
-        }
-
-        const out = projects.map((p) => {
-            const agg = byProject.get(p.id) || { signers: 0, needed: 0 };
-            // translations complet pese ~2,2 Ko par projet : on ne garde que les titres
-            let titles = null;
-            if (p.translations && typeof p.translations === "object") {
-                titles = {};
-                for (const lang of Object.keys(p.translations)) {
-                    const t = p.translations[lang];
-                    if (t && typeof t === "object" && t.title) titles[lang] = { title: t.title };
-                }
-            }
-            return {
-                id: p.id,
-                title: p.title,
-                translations: titles,
-                scope: p.scope,
-                isLaunched: p.isLaunched,
-                collection: p.collection,
-                createdAt: p.createdAt,
-                signers: agg.signers,
-                needed: agg.needed,
-            };
-        });
-
-        return res.status(200).json({ projects: out });
-    } catch (error) {
-        console.error("getBubbleData error:", error);
-        return res.status(500).json({ message: error.message });
-    }
-}
-
-// -- Endpoint ALLEGE pour la liste des projets (/projects) --
-// Meme principe que bubbleData : les 86k engagements sont agreges en SQL au lieu
-// d'etre renvoyes en detail (~19 Mo). Les traductions sont reduites a
-// title + description, les seuls champs utilises par la liste.
-// Fidelite : needed avec `|| 0` (comme loadProjects, alors que le graphique utilise `|| 1`),
-// weighted = somme des credibilityScore (weightedSigned du frontend), userVote defaut 0.
-async function getListData(req, res) {
-    try {
-        const S = models.sequelize;
-        const userId = req.query.userId ? parseInt(req.query.userId) : null;
-
-        const projects = await models.Project.findAll({
-            where: { isPublished: true },
-            order: [["createdAt", "DESC"]],
-            attributes: ["id", "title", "description", "translations", "scope", "location", "labels",
-                         "isLaunched", "collection", "solutionPercent", "createdAt"],
-            include: [
-                {
-                    model: models.Project,
-                    as: "SubProjects",
-                    separate: true,
-                    required: false,
-                    where: { isPublished: true },
-                    attributes: ["id"],
-                    include: [{ model: models.Action, attributes: ["id", "isPaid"] }],
-                },
-                { model: models.Project, as: "ParentProject", required: false, attributes: ["id", "title", "scope"] },
-                { model: models.User, attributes: ["username"] },
-                { model: models.User, as: "DelegatedUser", required: false, attributes: ["username"] },
-            ],
-        });
-
-        const actions = await models.Action.findAll({
-            attributes: ["id", "projectId", "peopleNeeded", "engagementUnit", "isPaid"],
-            raw: true,
-        });
-
-        const rows = await models.UserAction.findAll({
-            attributes: [
-                "actionId",
-                [S.fn("COUNT", S.literal("*")), "cnt"],
-                [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("quantity"), 0), 1)), "qty"],
-                [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("User.credibilityScore"), 0), 1)), "wsum"],
-            ],
-            include: [{ model: models.User, attributes: [] }],
-            group: [S.col("UserAction.actionId")],
-            raw: true,
-        });
-        const counts = new Map();
-        for (const r of rows) {
-            counts.set(r.actionId, {
-                cnt: parseInt(r.cnt, 10) || 0,
-                qty: parseInt(r.qty, 10) || 0,
-                w: parseFloat(r.wsum) || 0,
-            });
-        }
-
-        const byProject = new Map();
-        for (const a of actions) {
-            const c = counts.get(a.id) || { cnt: 0, qty: 0, w: 0 };
-            const cur = byProject.get(a.projectId) || { signers: 0, needed: 0, weighted: 0, hasPaid: false };
-            cur.signers += a.engagementUnit ? c.qty : c.cnt;
-            cur.needed += (a.peopleNeeded || 0);
-            cur.weighted += c.w;
-            if (a.isPaid) cur.hasPaid = true;
-            byProject.set(a.projectId, cur);
-        }
-
-        const voteRows = await models.ProjectVote.findAll({
-            attributes: ["projectId", [S.fn("SUM", S.col("value")), "score"], [S.fn("COUNT", S.literal("*")), "cnt"]],
-            group: ["projectId"],
-            raw: true,
-        });
-        const voteMap = new Map();
-        for (const v of voteRows) {
-            voteMap.set(v.projectId, { score: parseInt(v.score, 10) || 0, cnt: parseInt(v.cnt, 10) || 0 });
-        }
-
-        const userVotes = new Map();
-        if (userId) {
-            const uv = await models.ProjectVote.findAll({ where: { userId }, raw: true });
-            for (const v of uv) userVotes.set(v.projectId, v.value);
-        }
-
-        const out = projects.map((p) => {
-            const j = p.toJSON();
-            const agg = byProject.get(j.id) || { signers: 0, needed: 0, weighted: 0, hasPaid: false };
-            const v = voteMap.get(j.id) || { score: 0, cnt: 0 };
-            let tr = null;
-            if (j.translations && typeof j.translations === "object") {
-                tr = {};
-                for (const lang of Object.keys(j.translations)) {
-                    const t = j.translations[lang];
-                    if (t && typeof t === "object") {
-                        const o = {};
-                        if (t.title) o.title = t.title;
-                        if (t.description) o.description = t.description;
-                        if (Object.keys(o).length) tr[lang] = o;
-                    }
-                }
-            }
-            return {
-                id: j.id,
-                title: j.title,
-                description: j.description,
-                translations: tr,
-                scope: j.scope,
-                location: j.location,
-                labels: j.labels,
-                isLaunched: j.isLaunched,
-                collection: j.collection,
-                solutionPercent: j.solutionPercent,
-                createdAt: j.createdAt,
-                signers: agg.signers,
-                needed: agg.needed,
-                weighted: agg.weighted,
-                hasPaid: !!agg.hasPaid,
-                voteScore: v.score,
-                voteCount: v.cnt,
-                userVote: userVotes.get(j.id) || 0,
-                ParentProject: j.ParentProject || null,
-                SubProjects: (j.SubProjects || []).map((sp) => ({
-                    id: sp.id,
-                    Actions: (sp.Actions || []).map((a) => ({ isPaid: !!a.isPaid })),
-                })),
-                User: j.User || null,
-                DelegatedUser: j.DelegatedUser || null,
-            };
-        });
-
-        return res.status(200).json({ projects: out });
-    } catch (error) {
-        console.error("getListData error:", error);
         return res.status(500).json({ message: error.message });
     }
 }
@@ -1124,7 +910,5 @@ module.exports = {
     getSignerMap,
     getSignerMap,
     getMapMarkers,
-    getBubbleData,
-    getListData,
     voteProject,
 };

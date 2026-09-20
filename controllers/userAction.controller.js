@@ -479,19 +479,41 @@ async function projectSigners(req, res) {
                 attributes: ['id', 'username', 'credibilityScore']
             }, {
                 model: models.Action,
-                attributes: ['id', 'title', 'actB4Threshold']
+                attributes: ['id', 'title']
             }],
             order: [['createdAt', 'DESC']],
             raw: true,
             nest: true
         });
 
-        // Calculate project threshold (100% of total needed)
-        const projectThreshold = project.Actions.reduce((sum, a) => sum + a.peopleNeeded, 0);
-        const projectSigned = new Set(userActions.map(ua => ua.userId)).size;
-        const projectReached100 = projectSigned >= projectThreshold;
-
         // Group by user, collecting actions
+n        // Enrichir chaque action avec actB4Threshold, peopleNeeded et nombre de signataires
+        const actionsWithCounts = [];
+        for (const action of project.Actions) {
+            let currentEngagement;
+            if (action.engagementUnit) {
+                const sumResult = await models.UserAction.findOne({
+                    where: { actionId: action.id },
+                    attributes: [[models.Sequelize.fn(COALESCE, models.Sequelize.fn(SUM, models.Sequelize.col(quantity)), 0), totalQty]],
+                    raw: true
+                });
+                currentEngagement = sumResult ? parseInt(sumResult.totalQty) : 0;
+            } else {
+                currentEngagement = await models.UserAction.count({ where: { actionId: action.id } });
+            }
+            actionsWithCounts.push({
+                id: action.id,
+                title: action.title,
+                actB4Threshold: action.actB4Threshold,
+                peopleNeeded: action.peopleNeeded,
+                engagementUnit: action.engagementUnit,
+                currentEngagement: currentEngagement,
+                isTriggered: action.actB4Threshold === 1 || (action.actB4Threshold === 0 && currentEngagement >= action.peopleNeeded)
+            });
+        }
+        
+        const actionMap = new Map(actionsWithCounts.map(a => [a.id, a]));
+
         const userMap = new Map();
         for (const ua of userActions) {
             const uid = ua.User.id;
@@ -505,19 +527,16 @@ async function projectSigners(req, res) {
                 });
             }
             const user = userMap.get(uid);
-            // Add action info with validation status and isTriggered
+            // Add action info with validation status
             const actionTitle = ua.Action.title;
             const existing = user.actions.find(a => a.title === actionTitle);
             if (!existing) {
-                // isTriggered = actB4Threshold is '1' OR project reached 100%
-                const isTriggered = ua.Action.actB4Threshold === '1' || projectReached100;
                 user.actions.push({
                     title: actionTitle,
                     actionId: ua.actionId,
                     realized: ua.realized || false,
                     validatedBy: ua.validatedBy || null,
                     validatedAt: ua.validatedAt || null,
-                    isTriggered: isTriggered
                 });
             }
             // Keep earliest signing date
@@ -651,9 +670,7 @@ async function validateAction(req, res) {
             return res.status(404).json({ message: "Action not found" });
         }
 
-        const project = await models.Project.findByPk(action.projectId, {
-            include: [models.Action]
-        });
+        const project = await models.Project.findByPk(action.projectId);
         const isProjectCreator = project && project.userId === validatorId;
 
         const isCoParticipant = await models.UserAction.findOne({
@@ -662,24 +679,6 @@ async function validateAction(req, res) {
 
         if (!isProjectCreator && !isCoParticipant) {
             return res.status(403).json({ message: "Only co-participants or the project creator can validate" });
-        }
-
-        // Check if action is triggered (actB4Threshold='1' or project at 100%)
-        const projectThreshold = await models.Action.sum('peopleNeeded', {
-            where: { projectId: project.id }
-        });
-        const projectSigned = await models.UserAction.count({
-            where: { actionId: { [models.Sequelize.Op.in]: project.Actions.map(a => a.id) } },
-            distinct: true,
-            col: 'userId',
-            include: [{ model: models.Action, where: { projectId: project.id } }]
-        });
-        
-        const isTriggered = action.actB4Threshold === '1' || projectSigned >= projectThreshold;
-        if (!isTriggered) {
-            return res.status(400).json({ 
-                message: "Cannot validate: action is conditioned on project threshold and project has not reached 100%" 
-            });
         }
 
         // Perform validation
