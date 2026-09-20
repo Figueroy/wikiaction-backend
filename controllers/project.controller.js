@@ -7,6 +7,7 @@ const {
     sendDeletionEmail,
     detectProjectLanguage,
 } = require("../helpers/emailService");
+const { computeActionsProgress, getActionsProgress } = require("../utils/projectThreshold");
 
 const validateEmail = (email) => /^[\s@]+@[\s@]+\.[\s@]+$/.test(email);
 
@@ -200,7 +201,10 @@ async function readOneProjectById(req, res) {
                 return res.status(403).json({ message: "This project is not published" });
             }
         }
-        return res.status(200).json({ message: "Project Found !", project });
+        // Progression action par action : sert au frontend pour afficher
+        // "n/N actions declenchees" (un projet ne se lance que si toutes le sont).
+        const actionsProgress = computeActionsProgress(project.Actions);
+        return res.status(200).json({ message: "Project Found !", project, actionsProgress });
     } catch (error) { return res.status(500).json({ message: error.message }); }
 }
 
@@ -325,6 +329,23 @@ async function toggleLaunchProject(req, res) {
         if (!project) return res.status(404).json({ message: "Project not found" });
         if (project.userId !== userData.id)
             return res.status(403).json({ message: "Unauthorized" });
+
+        // Garde-fou : un projet ne se lance que si CHAQUE action a atteint son propre seuil.
+        // Le seuil global (somme des seuils) peut afficher 100 % alors que des actions sont
+        // encore a 0 : dans ce cas le projet est incomplet, il ne doit pas demarrer.
+        // Depassement de capacite => projet bis / antenne, pas un seuil gonfle.
+        if (isLaunched === true && project.isLaunched !== true) {
+            const progress = await getActionsProgress(id);
+            if (!progress.allMet) {
+                return res.status(409).json({
+                    message: "Chaque action doit avoir atteint son seuil avant le lancement du projet.",
+                    actionsMet: progress.actionsMet,
+                    actionsTotal: progress.actionsTotal,
+                    unmet: progress.unmet,
+                });
+            }
+        }
+
         await project.update({ isLaunched });
         return res.status(200).json({ message: "Project launch status updated", project });
     } catch (error) { return res.status(500).json({ message: error.message }); }
