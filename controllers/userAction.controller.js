@@ -479,12 +479,17 @@ async function projectSigners(req, res) {
                 attributes: ['id', 'username', 'credibilityScore']
             }, {
                 model: models.Action,
-                attributes: ['id', 'title']
+                attributes: ['id', 'title', 'actB4Threshold']
             }],
             order: [['createdAt', 'DESC']],
             raw: true,
             nest: true
         });
+
+        // Calculate project threshold (100% of total needed)
+        const projectThreshold = project.Actions.reduce((sum, a) => sum + a.peopleNeeded, 0);
+        const projectSigned = new Set(userActions.map(ua => ua.userId)).size;
+        const projectReached100 = projectSigned >= projectThreshold;
 
         // Group by user, collecting actions
         const userMap = new Map();
@@ -500,16 +505,19 @@ async function projectSigners(req, res) {
                 });
             }
             const user = userMap.get(uid);
-            // Add action info with validation status
+            // Add action info with validation status and isTriggered
             const actionTitle = ua.Action.title;
             const existing = user.actions.find(a => a.title === actionTitle);
             if (!existing) {
+                // isTriggered = actB4Threshold is '1' OR project reached 100%
+                const isTriggered = ua.Action.actB4Threshold === '1' || projectReached100;
                 user.actions.push({
                     title: actionTitle,
                     actionId: ua.actionId,
                     realized: ua.realized || false,
                     validatedBy: ua.validatedBy || null,
                     validatedAt: ua.validatedAt || null,
+                    isTriggered: isTriggered
                 });
             }
             // Keep earliest signing date
