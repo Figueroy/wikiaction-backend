@@ -108,6 +108,15 @@ async function createAction(req, res) {
                 .status(400)
                 .json({ message: "Must select a people threshold option" });
         }
+        // Le seuil est compare a la somme des coefficients de credibilite des signataires
+        // (weightedSigned / SUM(COALESCE(NULLIF(credibilityScore,0),1))). Il doit donc etre
+        // un entier : "100%" donne NaN et l'action ne se declenche jamais. 56 actions ont ete
+        // creees ainsi via la valeur par defaut du wizard.
+        if (!/^[0-9]+$/.test(String(peopleThreshold).trim()) || parseInt(peopleThreshold, 10) < 1) {
+            return res
+                .status(400)
+                .json({ message: "Le seuil doit être un nombre entier de personnes (ex. 100), pas un pourcentage" });
+        }
 
         // Validate actionType
         if (!actionType.trim()) {
@@ -314,6 +323,15 @@ async function updateAction(req, res) {
             return res
                 .status(400)
                 .json({ message: "Must select a people threshold option" });
+        }
+        // Le seuil est compare a la somme des coefficients de credibilite des signataires
+        // (weightedSigned / SUM(COALESCE(NULLIF(credibilityScore,0),1))). Il doit donc etre
+        // un entier : "100%" donne NaN et l'action ne se declenche jamais. 56 actions ont ete
+        // creees ainsi via la valeur par defaut du wizard.
+        if (!/^[0-9]+$/.test(String(peopleThreshold).trim()) || parseInt(peopleThreshold, 10) < 1) {
+            return res
+                .status(400)
+                .json({ message: "Le seuil doit être un nombre entier de personnes (ex. 100), pas un pourcentage" });
         }
 
         // Validate actionType
