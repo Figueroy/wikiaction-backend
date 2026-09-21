@@ -140,6 +140,8 @@ function computeActionsProgress(actions) {
         const uas = a.UserActions || [];
         const engaged = uas.reduce((s, ua) => s + (a.engagementUnit ? (ua.quantity || 1) : 1), 0);
         const needed = a.peopleNeeded || 0;
+        // 'active' est une valeur historique des scripts de retrofit = '1' (immediat)
+        const immediate = a.actB4Threshold === '1' || a.actB4Threshold === 'active';
         return {
             id: a.id,
             title: a.title,
@@ -148,14 +150,21 @@ function computeActionsProgress(actions) {
             // seuil absent (needed = 0) : on ne peut pas le declencher, mais ca ne bloque pas
             met: needed > 0 ? engaged >= needed : true,
             actB4Threshold: a.actB4Threshold,
+            // conditions de demarrage : action "Avant le seuil ? Oui -- immediat"
+            blocking: immediate,
         };
     });
-    const blocking = rows.filter((r) => r.needed > 0);
+    // Une action marquee "attendre le seuil" ne peut pas etre un prerequis au lancement :
+    // elle ne demarre qu'une fois le projet lance. Si aucune action n'est marquee
+    // "immediat" (projets anciens), on retombe sur toutes les actions a seuil.
+    const immediateRows = rows.filter((r) => r.needed > 0 && r.blocking);
+    const blocking = immediateRows.length > 0 ? immediateRows : rows.filter((r) => r.needed > 0);
     const actionsMet = blocking.filter((r) => r.met).length;
     return {
         actions: rows,
         actionsTotal: blocking.length,
         actionsMet,
+        blockingIds: blocking.map((r) => r.id),
         allMet: blocking.length > 0 && actionsMet === blocking.length,
         unmet: blocking.filter((r) => !r.met).map((r) => ({ id: r.id, title: r.title, engaged: r.engaged, needed: r.needed })),
     };

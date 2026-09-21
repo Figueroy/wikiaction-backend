@@ -338,7 +338,7 @@ async function toggleLaunchProject(req, res) {
             const progress = await getActionsProgress(id);
             if (!progress.allMet) {
                 return res.status(409).json({
-                    message: "Chaque action doit avoir atteint son seuil avant le lancement du projet.",
+                    message: "Les conditions de démarrage ne sont pas toutes atteintes : chaque action marquée « avant le seuil » doit avoir atteint son seuil.",
                     actionsMet: progress.actionsMet,
                     actionsTotal: progress.actionsTotal,
                     unmet: progress.unmet,
