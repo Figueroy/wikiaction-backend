@@ -13,6 +13,7 @@ const commentsRoute = require("./routes/comments");
 const cronJobRoute = require("./routes/cronjob");
 const messageRoute = require("./routes/message");
 const metaRoute = require("./routes/meta");
+const adminRoute = require("./routes/admin");
 
 // middleware to use everywhere
 app.use(bodyParser.json());
@@ -32,7 +33,7 @@ app.use((req, res, next) => {
         res.header("Access-Control-Allow-Origin", origin);
     }
     res.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-    res.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, x-admin-key");
     res.header("Access-Control-Allow-Credentials", "true");
     if (req.method === "OPTIONS") { return res.sendStatus(204); }
     next();
@@ -48,6 +49,7 @@ app.use("/comments", commentsRoute);
 app.use("/cronjob", cronJobRoute);
 app.use("/message", messageRoute);
 app.use("/meta", metaRoute);
+app.use("/admin", adminRoute);
 
 // Listen on pc port
 const PORT = process.env.PORT || 3000;
