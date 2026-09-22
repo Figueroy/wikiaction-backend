@@ -58,6 +58,27 @@ async function overview(req, res) {
                     count(*) filter (where realized = true) as realises
                from "UserActions"`
         );
+        const marquage = un(
+            `select count(*) filter (where "isBot") as bots,
+                    count(*) filter (where "isBot" and email like :domaine) as bots_generes,
+                    count(*) filter (where "isBot" and email not like :domaine) as bots_reels,
+                    count(*) filter (where email not like :domaine and "credibilityScore" < 0.9) as reels_credibilite_basse
+               from "Users"`,
+            { domaine: DOMAINE_GENERE }
+        );
+        const connexions = un(
+            `select count(*) as total,
+                    count(*) filter (where at > now() - interval '7 days') as sept_jours,
+                    count(distinct "userId") as membres
+               from "LoginEvents"`
+        );
+        const sansActivite = un(
+            `select count(*) as n from "Users" u
+              where u.email not like :domaine
+                and (select count(*) from "Projects" p where p."userId" = u.id) = 0
+                and (select count(*) from "UserActions" ua where ua."userId" = u.id) = 0`,
+            { domaine: DOMAINE_GENERE }
+        );
         const dernierReel = un(
             `select username, email, "createdAt"
                from "Users" where email not like :domaine
@@ -65,9 +86,10 @@ async function overview(req, res) {
             { domaine: DOMAINE_GENERE }
         );
 
-        const [comptesTot, comptesGen, comptesR, proj, act, eng, dernier] = [
+        const [comptesTot, comptesGen, comptesR, proj, act, eng, marq, conn, sansAct, dernier] = [
             await comptesTotal, await comptesGeneres, await comptesReels,
-            await projets, await actions, await engagements, await dernierReel,
+            await projets, await actions, await engagements, await marquage,
+            await connexions, await sansActivite, await dernierReel,
         ];
 
         res.json({
@@ -77,6 +99,16 @@ async function overview(req, res) {
                 reels: nombre(comptesR.n),
                 generes: nombre(comptesGen.n),
                 equipe: EQUIPE.length,
+                marques_bot: nombre(marq.bots),
+                bots_dans_jeu_de_donnees: nombre(marq.bots_generes),
+                bots_hors_jeu_de_donnees: nombre(marq.bots_reels),
+                reels_sans_activite: nombre(sansAct.n),
+                reels_credibilite_basse: nombre(marq.reels_credibilite_basse),
+            },
+            connexions: {
+                total: nombre(conn.total),
+                sept_derniers_jours: nombre(conn.sept_jours),
+                membres_distincts: nombre(conn.membres),
             },
             projets: {
                 total: nombre(proj.total),
@@ -108,6 +140,7 @@ async function realUsers(req, res) {
     try {
         const lignes = await plusieurs(
             `select u.id, u.username, u.email, u."createdAt", u."postalCode", u.language,
+                    u."isBot", u."credibilityScore",
                     (select count(*) from "Projects" p where p."userId" = u.id) as projets,
                     (select count(*) from "UserActions" ua where ua."userId" = u.id) as engagements
                from "Users" u
@@ -115,19 +148,51 @@ async function realUsers(req, res) {
               order by u."createdAt" desc`,
             { domaine: DOMAINE_GENERE }
         );
+        // toutes les connexions des membres reels (il y en a peu) ; on regroupes ensuite
+        const evenements = await plusieurs(
+            `select e."userId", e.at, e.ip, e.agent, e.methode
+               from "LoginEvents" e
+              where e."userId" in (select id from "Users" where email not like :domaine)
+              order by e.at desc
+              limit 300`,
+            { domaine: DOMAINE_GENERE }
+        );
+        const parMembre = {};
+        evenements.forEach((e) => {
+            const cle = String(e.userId);
+            if (!parMembre[cle]) parMembre[cle] = [];
+            if (parMembre[cle].length < 20) {
+                parMembre[cle].push({
+                    quand: e.at,
+                    ip: e.ip || null,
+                    navigateur: e.agent || null,
+                    methode: e.methode || null,
+                });
+            }
+        });
+
         res.json({
             total: lignes.length,
-            utilisateurs: lignes.map((r) => ({
-                id: nombre(r.id),
-                nom: r.username,
-                email: r.email,
-                inscrit_le: r.createdAt,
-                code_postal: r.postalCode || null,
-                langue: r.language || null,
-                projets: nombre(r.projets),
-                engagements: nombre(r.engagements),
-                equipe: EQUIPE.includes(String(r.email || "").toLowerCase()),
-            })),
+            utilisateurs: lignes.map((r) => {
+                const liste = parMembre[String(r.id)] || [];
+                return {
+                    id: nombre(r.id),
+                    nom: r.username,
+                    email: r.email,
+                    inscrit_le: r.createdAt,
+                    code_postal: r.postalCode || null,
+                    langue: r.language || null,
+                    projets: nombre(r.projets),
+                    engagements: nombre(r.engagements),
+                    equipe: EQUIPE.includes(String(r.email || "").toLowerCase()),
+                    marque_bot: !!r.isBot,
+                    credibilite: r.credibilityScore === null || r.credibilityScore === undefined
+                        ? null : Number(r.credibilityScore),
+                    nb_connexions: liste.length,
+                    derniere_connexion: liste.length ? liste[0].quand : null,
+                    connexions: liste,
+                };
+            }),
         });
     } catch (e) {
         console.error("[admin] real-users:", e.message);

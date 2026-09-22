@@ -15,6 +15,24 @@ const {
     sendAccountDeletionConfirmationEmail,
 } = require("../helpers/emailService");
 
+// Trace une connexion. Ne doit JAMAIS faire echouer une connexion :
+// toute erreur est consignee puis ignoree.
+async function enregistrerConnexion(req, { userId, email, methode }) {
+    try {
+        const entete = req.headers || {};
+        const brut = String(entete["x-forwarded-for"] || req.ip || "");
+        await models.LoginEvent.create({
+            userId,
+            email: email || null,
+            methode: methode || "mot-de-passe",
+            ip: brut.split(",")[0].trim().slice(0, 60) || null,
+            agent: String(entete["user-agent"] || "").slice(0, 400) || null,
+        });
+    } catch (e) {
+        console.log("[connexion] non enregistree:", e.message);
+    }
+}
+
 async function signUp(req, res) {
     try {
         // Extract and normalize user input
@@ -106,6 +124,12 @@ async function signUp(req, res) {
         //     newUser.language
         // );
 
+        await enregistrerConnexion(req, {
+            userId: newUser.id,
+            email: newUser.email,
+            methode: "creation",
+        });
+
         return res.status(201).json({
             message: "User created successfully",
             user: {
@@ -167,6 +191,12 @@ async function logIn(req, res) {
             process.env.JWTKEY,
             { expiresIn: "30d" }
         );
+
+        await enregistrerConnexion(req, {
+            userId: user.id,
+            email: user.email,
+            methode: "mot-de-passe",
+        });
 
         return res.status(200).json({
             message: "Login successful",
