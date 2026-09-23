@@ -5,6 +5,7 @@
 // personnelle de plus que ce qui est necessaire au pilotage.
 
 const { sequelize } = require("../models");
+const geoIp = require("../helpers/ipGeo");
 
 const DOMAINE_GENERE = "%@wikiaction.org";
 const EQUIPE = ["andre.michelet@gmail.com", "andre.michelet@protonmail.com"];
@@ -69,7 +70,8 @@ async function overview(req, res) {
         const connexions = un(
             `select count(*) as total,
                     count(*) filter (where at > now() - interval '7 days') as sept_jours,
-                    count(distinct "userId") as membres
+                    count(distinct "userId") as membres,
+                    count(distinct nullif(ip, '')) as ips_distinctes
                from "LoginEvents"`
         );
         const sansActivite = un(
@@ -109,6 +111,7 @@ async function overview(req, res) {
                 total: nombre(conn.total),
                 sept_derniers_jours: nombre(conn.sept_jours),
                 membres_distincts: nombre(conn.membres),
+                ips_distinctes: nombre(conn.ips_distinctes),
             },
             projets: {
                 total: nombre(proj.total),
@@ -200,4 +203,84 @@ async function realUsers(req, res) {
     }
 }
 
-module.exports = { overview, realUsers };
+// Adresses IP qui se sont connectees, avec leur localisation approximative.
+async function ips(req, res) {
+    try {
+        const lignes = await plusieurs(
+            `select e.ip,
+                    count(*) as connexions,
+                    min(e.at) as premier,
+                    max(e.at) as dernier,
+                    count(distinct e."userId") as membres,
+                    (select string_agg(distinct u.username, ', ')
+                       from "LoginEvents" e2 join "Users" u on u.id = e2."userId"
+                      where e2.ip = e.ip) as noms
+               from "LoginEvents" e
+              where e.ip is not null and e.ip <> ''
+              group by e.ip
+              order by max(e.at) desc
+              limit 200`
+        );
+        const geo = await geoIp.carte(sequelize, lignes.map((l) => l.ip), 15);
+        res.json({
+            total: lignes.length,
+            adresses: lignes.map((l) => {
+                const cle = geoIp.normaliser(l.ip);
+                const g = geo[cle] || {};
+                return {
+                    ip: l.ip,
+                    connexions: nombre(l.connexions),
+                    premier: l.premier,
+                    dernier: l.dernier,
+                    membres: nombre(l.membres),
+                    membres_noms: l.noms || null,
+                    ville: g.ville || null,
+                    region: g.region || null,
+                    pays: g.pays || null,
+                    local: !!g.local,
+                    inconnue: !!g.inconnue,
+                };
+            }),
+        });
+    } catch (e) {
+        console.error("[admin] ips:", e.message);
+        res.status(500).json({ error: "Lecture impossible pour le moment." });
+    }
+}
+
+// Comptes marques comme robots.
+async function bots(req, res) {
+    try {
+        const demande = parseInt(req.query.limite, 10);
+        const limite = Math.min(Number.isFinite(demande) && demande > 0 ? demande : 300, 500);
+        const lignes = await plusieurs(
+            `select u.id, u.username, u.email, u."credibilityScore", u."createdAt",
+                    (select count(*) from "Projects" p where p."userId" = u.id) as projets,
+                    (select count(*) from "UserActions" ua where ua."userId" = u.id) as engagements
+               from "Users" u
+              where u."isBot" = true
+              order by u.id
+              limit :limite`,
+            { limite }
+        );
+        res.json({
+            total: lignes.length,
+            bots: lignes.map((r) => ({
+                id: nombre(r.id),
+                nom: r.username,
+                email: r.email,
+                credibilite: r.credibilityScore === null || r.credibilityScore === undefined
+                    ? null : Number(r.credibilityScore),
+                inscrit_le: r.createdAt,
+                projets: nombre(r.projets),
+                engagements: nombre(r.engagements),
+                domaine_wikiaction: /@wikiaction\.org$/i.test(String(r.email || "")),
+            })),
+        });
+    } catch (e) {
+        console.error("[admin] bots:", e.message);
+        res.status(500).json({ error: "Lecture impossible pour le moment." });
+    }
+}
+
+module.exports = { overview, realUsers, ips, bots };

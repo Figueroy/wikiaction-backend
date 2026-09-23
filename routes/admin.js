@@ -8,5 +8,7 @@ const { checkAdmin } = require("../middleware/checkAdmin");
 // Tableau de bord interne : tout est protege par la cle d'administration.
 router.get("/overview", checkAdmin, adminController.overview);
 router.get("/real-users", checkAdmin, adminController.realUsers);
+router.get("/ips", checkAdmin, adminController.ips);
+router.get("/bots", checkAdmin, adminController.bots);
 
 module.exports = router;
