@@ -24,3 +24,11 @@ add_col.js
 migrate_skills.js
 
 # Geocode cache
+
+# Sauvegardes locales : ne jamais committer (l historique git suffit)
+*.bak
+*.bak_*
+*.bak.*
+*.bak-pre-*
+*.orig
+*.rej
