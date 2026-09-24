@@ -222,6 +222,17 @@ async function updateProject(req, res) {
         if (!project) return res.status(404).json({ message: "Project not found" });
         if (project.userId !== userData.id)
             return res.status(403).json({ message: "Unauthorized: you are not the owner of this project" });
+        // Refus explicite : un projet qui a des sous-projets ne peut pas passer en 'toutes'
+        // (l'agregation de branche ne gere pas ce mode — le % serait faux).
+        if (req.body.thresholdAggregation === 'toutes' && project.thresholdAggregation !== 'toutes') {
+            const childCount = await models.Project.count({ where: { parentProjectId: id } });
+            if (childCount > 0) {
+                return res.status(400).json({
+                    message: "Ce projet a des sous-projets : le mode « chaque côté à son seuil » n'est pas encore géré par l'agrégation de branche. Retirez ou déliez les sous-projets d'abord.",
+                    subProjects: childCount,
+                });
+            }
+        }
         await project.update({ title, description, solution, mobilization, start: start || null, end: end || null, scope, collection, location, labels, parentProjectId, solutionPercent, translations: translations || project.translations || {}, thresholdAggregation: (req.body.thresholdAggregation === 'toutes' || req.body.thresholdAggregation === 'somme') ? req.body.thresholdAggregation : (project.thresholdAggregation || 'somme') });
 
         // If actions are provided, preserve existing ones (by ID), create new ones, delete removed ones
@@ -1023,6 +1034,11 @@ async function createSubProject(req, res) {
         if (parentProject.userId !== userData.id) {
             return res.status(403).json({ message: "Only the parent project owner can create sub-projects" });
         }
+        // Le mode 'toutes' (chaque cote a son seuil) n'est pas gere par l'agregation de
+        // branche : un parent en 'toutes' avec des sous-projets afficherait un chiffre faux.
+        if (parentProject.thresholdAggregation === 'toutes') {
+            return res.status(400).json({ message: "Ce projet est en mode « chaque côté à son seuil » : il ne peut pas recevoir de sous-projet tant que l'agrégation de branche ne gère pas ce mode. Repassez-le en « somme » d'abord." });
+        }
 
         // Create the new sub-project
         const subProject = await models.Project.create({
@@ -1077,6 +1093,10 @@ async function linkSubProject(req, res) {
         if (!parentProject) return res.status(404).json({ message: "Parent project not found" });
         if (parentProject.userId !== userData.id) {
             return res.status(403).json({ message: "Only the parent project owner can link sub-projects" });
+        }
+        // Idem createSubProject : pas de sous-projet sous un parent en mode 'toutes'.
+        if (parentProject.thresholdAggregation === 'toutes') {
+            return res.status(400).json({ message: "Ce projet est en mode « chaque côté à son seuil » : il ne peut pas recevoir de sous-projet tant que l'agrégation de branche ne gère pas ce mode. Repassez-le en « somme » d'abord." });
         }
 
         // Verify child project exists
