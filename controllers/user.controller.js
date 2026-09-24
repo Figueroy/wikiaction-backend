@@ -1,7 +1,9 @@
 const models = require("../models");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
 const { aggregateProjectProgress } = require("../utils/projectThreshold");
+const { motDePasseFuite } = require("../helpers/passwordLeak");
 const {
     validateEmail,
     validateUsername,
@@ -14,7 +16,21 @@ const {
     sendAccountCreationConfirmationEmail,
     sendAccountUpdateConfirmationEmail,
     sendAccountDeletionConfirmationEmail,
+    sendEmailVerificationEmail,
+    sendEmailChangeConfirmationEmail,
 } = require("../helpers/emailService");
+
+// Duree de vie des liens de confirmation.
+const DUREE_VERIF_INSCRIPTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 jours
+const DUREE_VERIF_CHANGEMENT_MS = 24 * 60 * 60 * 1000;      // 24 heures
+
+function nouveauJeton() {
+    return crypto.randomBytes(32).toString("hex");
+}
+
+// Message unique pour un mot de passe retrouve dans une fuite publique.
+const MSG_MOT_DE_PASSE_FUITE =
+    "Ce mot de passe apparait dans des fuites de donnees publiques. Choisissez-en un autre.";
 
 // Nombre maximal de verifications ratees pour un meme code de reinitialisation.
 // Un code a 6 chiffres n'a que 1 000 000 de valeurs : sans plafond, il se
@@ -77,6 +93,12 @@ async function signUp(req, res) {
             });
         }
 
+        // Refus des mots de passe deja presents dans des fuites publiques.
+        const fuite = await motDePasseFuite(plainTextPwd);
+        if (fuite.fuite) {
+            return res.status(400).json({ message: MSG_MOT_DE_PASSE_FUITE });
+        }
+
         if (!validateLanguage(language)) {
             return res.status(400).json({
                 message: "Wrong input detected for language preference",
@@ -105,6 +127,10 @@ async function signUp(req, res) {
         // garde-fou « engagez-vous d'abord » (createProject) et ne doit pas
         // pouvoir etre auto-attribue par une inscription publique. Il est
         // accorde uniquement par un script d'administration.
+        // ⛔ emailVerified part a false : l'adresse n'est prouvee que par le
+        // lien envoye ci-dessous. En attendant, les engagements sont enregistres
+        // mais ne comptent pas dans les seuils.
+        const jetonVerification = nouveauJeton();
         const newUser = await models.User.create({
             username,
             email, // already normalized
@@ -112,6 +138,9 @@ async function signUp(req, res) {
             language,
             postalCode: postalCode || null,
             isBot: false,
+            emailVerified: false,
+            emailVerifyToken: jetonVerification,
+            emailVerifyExpiresAt: new Date(Date.now() + DUREE_VERIF_INSCRIPTION_MS),
         });
 
         // Generate JWT with user ID
@@ -121,17 +150,19 @@ async function signUp(req, res) {
                 username: newUser.username,
                 email: newUser.email,
                 isBot: newUser.isBot,
+                tv: newUser.tokenVersion || 0,
             },
             process.env.JWTKEY,
             { expiresIn: "30d" }
         );
 
-        // Send confirmation email
-        // await sendAccountCreationConfirmationEmail(
-        //     newUser.email,
-        //     newUser.username,
-        //     newUser.language
-        // );
+        // Lien de confirmation = preuve d'adresse (et non un simple accuse de reception).
+        await sendEmailVerificationEmail(
+            newUser.email,
+            newUser.username,
+            newUser.language,
+            jetonVerification
+        );
 
         await enregistrerConnexion(req, {
             userId: newUser.id,
@@ -196,7 +227,7 @@ async function logIn(req, res) {
 
         // Generate JWT with user ID
         const token = jwt.sign(
-            { id: user.id, username: user.username, email: user.email, isBot: user.isBot },
+            { id: user.id, username: user.username, email: user.email, isBot: user.isBot, tv: user.tokenVersion || 0 },
             process.env.JWTKEY,
             { expiresIn: "30d" }
         );
@@ -209,7 +240,7 @@ async function logIn(req, res) {
 
         return res.status(200).json({
             message: "Login successful",
-            user: { id: user.id, username: user.username, email: user.email, isBot: user.isBot },
+            user: { id: user.id, username: user.username, email: user.email, isBot: user.isBot, emailVerified: !!user.emailVerified },
             token,
         });
     } catch (error) {
@@ -256,6 +287,7 @@ async function returnUserData(req, res) {
                 language: user.language,
                 postalCode: user.postalCode,
                 isBot: user.isBot,
+                emailVerified: !!user.emailVerified,
                 credibilityScore: user.credibilityScore || 1.0,
             },
         });
@@ -527,12 +559,21 @@ async function resetPasswordNoOTP(req, res) {
             });
         }
 
+        const fuite = await motDePasseFuite(newPassword);
+        if (fuite.fuite) {
+            return res.status(400).json({ message: MSG_MOT_DE_PASSE_FUITE });
+        }
+
         // Hash new password
         const salt = await bcrypt.genSalt(10);
         const newHashedPassword = await bcrypt.hash(newPassword, salt);
 
         // Update the user with the new hashed password
-        await user.update({ password: newHashedPassword });
+        // ⛔ tokenVersion++ : les sessions ouvertes ailleurs cessent d'etre valides.
+        await user.update({
+            password: newHashedPassword,
+            tokenVersion: (user.tokenVersion || 0) + 1,
+        });
 
         // send email to the user confirming account information update
         await sendAccountUpdateConfirmationEmail(
@@ -704,12 +745,19 @@ async function resetPassword(req, res) {
         if (user.otpExpiresAt && new Date() > user.otpExpiresAt) {
             return res.status(400).json({ message: "OTP has expired" });
         }
+
+        const fuite = await motDePasseFuite(newPassword);
+        if (fuite.fuite) {
+            return res.status(400).json({ message: MSG_MOT_DE_PASSE_FUITE });
+        }
+
         // Hash new password
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(newPassword, salt);
 
-        // Update password
-        await user.update({ password: hashedPassword });
+        // Update password — ⛔ tokenVersion++ : les sessions ouvertes avec
+        // l'ancien mot de passe cessent d'etre valides.
+        await user.update({ password: hashedPassword, tokenVersion: (user.tokenVersion || 0) + 1 });
 
         // send email to the user confirming account information update
         await sendAccountUpdateConfirmationEmail(
@@ -721,6 +769,60 @@ async function resetPassword(req, res) {
         return res.status(200).json({ message: "Password reset successfully" });
     } catch (error) {
         return res.status(500).json({ message: "Internal Server Error" });
+    }
+}
+
+// Confirme une adresse courriel a partir du lien envoye par courriel.
+//
+// Le meme point d'entree sert aux deux cas :
+//  - inscription : le jeton prouve l'adresse -> emailVerified = true
+//  - changement d'adresse : `pendingEmail` est renseigne -> on applique la
+//    nouvelle adresse, et on incremente tokenVersion (les sessions ouvertes
+//    avec l'ancienne adresse cessent d'etre valides).
+// Pas de jeton d'authentification ici : c'est le jeton recu par courriel qui
+// fait foi, et il n'est utilisable qu'une fois.
+async function verifyEmail(req, res) {
+    try {
+        const { token } = req.body;
+        if (!token) {
+            return res.status(400).json({ message: "Missing token" });
+        }
+
+        const user = await models.User.findOne({ where: { emailVerifyToken: token } });
+        if (!user) {
+            return res.status(400).json({ message: "Lien invalide ou deja utilise" });
+        }
+
+        if (user.emailVerifyExpiresAt && new Date() > user.emailVerifyExpiresAt) {
+            return res.status(400).json({ message: "Lien expire. Demandez-en un nouveau." });
+        }
+
+        const updates = {
+            emailVerified: true,
+            emailVerifyToken: null,
+            emailVerifyExpiresAt: null,
+        };
+
+        let changementAdresse = false;
+        if (user.pendingEmail) {
+            updates.email = user.pendingEmail;
+            updates.pendingEmail = null;
+            updates.tokenVersion = (user.tokenVersion || 0) + 1;
+            changementAdresse = true;
+        }
+
+        await user.update(updates);
+
+        return res.status(200).json({
+            message: changementAdresse
+                ? "Adresse courriel modifiee et confirmee"
+                : "Adresse courriel confirmee",
+            emailChanged: changementAdresse,
+            email: user.email,
+        });
+    } catch (error) {
+        console.error("verifyEmail error:", error);
+        return res.status(500).json({ message: error.message || "Internal Server Error" });
     }
 }
 
@@ -878,6 +980,10 @@ async function updateProfile(req, res) {
 
         const updates = {};
 
+        // Renseigne si une demande de changement d'adresse vient d'etre enregistree
+        // (elle n'est PAS appliquee tout de suite).
+        let demandeChangement = null;
+
         if (username !== undefined) {
             if (!validateUsername(username)) {
                 return res.status(400).json({ message: "Username must have at least 2 characters" });
@@ -889,16 +995,26 @@ async function updateProfile(req, res) {
             updates.username = username;
         }
 
+        // ⛔ Le changement d'adresse n'est PAS applique immediatement : un lien
+        // de confirmation part vers l'ANCIENNE adresse. Tant qu'il n'est pas
+        // suivi, `email` ne bouge pas — detourner une session ne suffit donc pas
+        // a s'approprier le compte en changeant l'adresse.
         if (email !== undefined) {
             const normalizedEmail = email.toLowerCase();
             if (!validateEmail(normalizedEmail)) {
                 return res.status(400).json({ message: "Please enter a valid email address" });
             }
-            const existingEmail = await models.User.findOne({ where: { email: normalizedEmail } });
-            if (existingEmail && existingEmail.id !== user.id) {
-                return res.status(400).json({ message: "Email already in use" });
+            if (normalizedEmail !== (user.email || "").toLowerCase()) {
+                const existingEmail = await models.User.findOne({ where: { email: normalizedEmail } });
+                if (existingEmail && existingEmail.id !== user.id) {
+                    return res.status(400).json({ message: "Email already in use" });
+                }
+                const jeton = nouveauJeton();
+                updates.pendingEmail = normalizedEmail;
+                updates.emailVerifyToken = jeton;
+                updates.emailVerifyExpiresAt = new Date(Date.now() + DUREE_VERIF_CHANGEMENT_MS);
+                demandeChangement = { jeton, nouvelle: normalizedEmail };
             }
-            updates.email = normalizedEmail;
         }
 
         if (postalCode !== undefined) {
@@ -912,15 +1028,29 @@ async function updateProfile(req, res) {
         await user.update(updates);
         await user.reload();
 
+        // Le lien part vers l'ancienne adresse, qui est encore celle du compte.
+        if (demandeChangement) {
+            await sendEmailChangeConfirmationEmail(
+                user.email,
+                user.username,
+                user.language,
+                demandeChangement.jeton,
+                demandeChangement.nouvelle
+            );
+        }
+
         // Generate new JWT if email or username changed
         const token = jwt.sign(
-            { id: user.id, username: user.username, email: user.email },
+            { id: user.id, username: user.username, email: user.email, tv: user.tokenVersion || 0 },
             process.env.JWTKEY,
             { expiresIn: "30d" }
         );
 
         return res.status(200).json({
-            message: "Profile updated successfully",
+            message: demandeChangement
+                ? "Un lien de confirmation a ete envoye a votre adresse actuelle"
+                : "Profile updated successfully",
+            pendingEmailChange: demandeChangement ? demandeChangement.nouvelle : null,
             user: {
                 id: user.id,
                 username: user.username,
@@ -961,11 +1091,26 @@ async function changePassword(req, res) {
             });
         }
 
+        const fuite = await motDePasseFuite(newPassword);
+        if (fuite.fuite) {
+            return res.status(400).json({ message: MSG_MOT_DE_PASSE_FUITE });
+        }
+
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(newPassword, salt);
-        await user.update({ password: hashedPassword });
 
-        return res.status(200).json({ message: "Password changed successfully" });
+        // ⛔ tokenVersion++ invalide toutes les sessions ouvertes ailleurs.
+        const nouvelleVersion = (user.tokenVersion || 0) + 1;
+        await user.update({ password: hashedPassword, tokenVersion: nouvelleVersion });
+
+        // Le navigateur courant recoit un jeton a jour pour ne pas etre deconnecte.
+        const token = jwt.sign(
+            { id: user.id, username: user.username, email: user.email, isBot: user.isBot, tv: nouvelleVersion },
+            process.env.JWTKEY,
+            { expiresIn: "30d" }
+        );
+
+        return res.status(200).json({ message: "Password changed successfully", token });
     } catch (error) {
         console.error("changePassword error:", error);
         return res.status(500).json({ message: error.message || "Internal Server Error" });
@@ -987,4 +1132,5 @@ module.exports = {
     getPublicProfile,
     updateProfile,
     changePassword,
+    verifyEmail,
 };

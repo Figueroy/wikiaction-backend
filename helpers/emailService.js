@@ -366,11 +366,92 @@ async function sendRealizationReminderEmail(email, username, projectTitle, actio
     await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: t.subjectReminder + ' — ' + projectTitle, htmlContent });
 }
 
+// ═══════════════════════════════════════
+// Verification du courriel
+// ═══════════════════════════════════════
+
+// Envoye a la creation du compte. Le lien sert a la fois de confirmation et de
+// preuve d'adresse : tant qu'il n'est pas suivi, les engagements de la personne
+// ne comptent pas dans les seuils.
+async function sendEmailVerificationEmail(email, username, language, token) {
+    const t = i18n(language);
+    const url = BASE_URL + "/verifier-courriel?token=" + token;
+    const subject =
+        language === "fr" ? "Confirmez votre adresse courriel" :
+        language === "es" ? "Confirma tu direccion de correo" :
+        language === "it" ? "Conferma il tuo indirizzo email" :
+        language === "hi" ? "Apna email pata confirm karen" :
+        "Confirm your email address";
+    const htmlContent = buildEmailHtml(t, [
+        language === "fr" ? "Merci de confirmer votre adresse courriel pour que vos engagements soient comptes dans les seuils des projets." :
+        language === "es" ? "Confirma tu direccion de correo para que tus compromisos cuenten en los umbrales de los proyectos." :
+        language === "it" ? "Conferma il tuo indirizzo email affinche i tuoi impegni contino nelle soglie dei progetti." :
+        language === "hi" ? "Kripya apna email pata confirm karen taaki aapke commitments pariyojanaon ki seemaon mein ginen." :
+        "Please confirm your email address so your commitments count toward project thresholds.",
+        language === "fr" ? "Sans confirmation, vous pouvez toujours vous engager : vos engagements sont enregistres mais ne comptent pas encore dans les seuils." :
+        language === "es" ? "Sin confirmacion puedes seguir comprometiendote: tus compromisos se registran pero aun no cuentan en los umbrales." :
+        language === "it" ? "Senza conferma puoi comunque impegnarti: i tuoi impegni vengono registrati ma non contano ancora nelle soglie." :
+        language === "hi" ? "Bina confirm kiye bhi aap engage kar sakte hain: aapke commitments darj hote hain lekin abhi seemaon mein nahin ginte." :
+        "Without confirmation you can still engage: your commitments are recorded but do not yet count toward thresholds.",
+        language === "fr" ? "Ce lien est valable 7 jours." :
+        language === "es" ? "Este enlace es valido durante 7 dias." :
+        language === "it" ? "Questo link e valido per 7 giorni." :
+        language === "hi" ? "Yeh link 7 din tak valid hai." :
+        "This link is valid for 7 days.",
+    ], 
+        language === "fr" ? "Confirmer mon courriel" :
+        language === "es" ? "Confirmar mi correo" :
+        language === "it" ? "Conferma la mia email" :
+        language === "hi" ? "Mera email confirm karen" :
+        "Confirm my email",
+        url);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject, htmlContent });
+}
+
+// Envoye a l'ANCIENNE adresse lors d'une demande de changement. Tant que le
+// lien n'est pas suivi, l'adresse du compte reste inchangee.
+async function sendEmailChangeConfirmationEmail(emailAncienne, username, language, token, nouvelleAdresse) {
+    const t = i18n(language);
+    const url = BASE_URL + "/verifier-courriel?token=" + token;
+    const subject =
+        language === "fr" ? "Confirmez le changement d'adresse courriel" :
+        language === "es" ? "Confirma el cambio de direccion de correo" :
+        language === "it" ? "Conferma il cambio di indirizzo email" :
+        language === "hi" ? "Email pate ka badlav confirm karen" :
+        "Confirm your email address change";
+    const htmlContent = buildEmailHtml(t, [
+        language === "fr" ? "Une demande de changement d'adresse courriel vers <strong>" + nouvelleAdresse + "</strong> a ete faite depuis votre compte." :
+        language === "es" ? "Se ha solicitado un cambio de direccion de correo a <strong>" + nouvelleAdresse + "</strong> desde tu cuenta." :
+        language === "it" ? "E stata richiesta una modifica dell'indirizzo email a <strong>" + nouvelleAdresse + "</strong> dal tuo account." :
+        language === "hi" ? "Aapke account se email pata <strong>" + nouvelleAdresse + "</strong> mein badalne ka anurodh kiya gaya hai." :
+        "A request was made to change your account email address to <strong>" + nouvelleAdresse + "</strong>.",
+        language === "fr" ? "Si vous etes a l'origine de cette demande, confirmez-la ci-dessous. Sinon, ignorez ce message : votre adresse actuelle reste inchangee et personne n'y a acces." :
+        language === "es" ? "Si hiciste esta solicitud, confirmala abajo. De lo contrario, ignora este mensaje: tu direccion actual no cambia." :
+        language === "it" ? "Se sei all'origine di questa richiesta, confermala qui sotto. Altrimenti ignora questo messaggio: il tuo indirizzo attuale resta invariato." :
+        language === "hi" ? "Agar yeh anurodh aapne kiya hai to neeche confirm karen. Warna is sandesh ko nazarandaz karen: aapka vartaman pata nahin badlega." :
+        "If you made this request, confirm it below. Otherwise ignore this message: your current address stays unchanged.",
+        language === "fr" ? "Ce lien est valable 24 heures." :
+        language === "es" ? "Este enlace es valido durante 24 horas." :
+        language === "it" ? "Questo link e valido per 24 ore." :
+        language === "hi" ? "Yeh link 24 ghante tak valid hai." :
+        "This link is valid for 24 hours.",
+    ], 
+        language === "fr" ? "Confirmer le changement" :
+        language === "es" ? "Confirmar el cambio" :
+        language === "it" ? "Conferma la modifica" :
+        language === "hi" ? "Badlav confirm karen" :
+        "Confirm the change",
+        url);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email: emailAncienne }], subject, htmlContent });
+}
+
 module.exports = {
     sendOTPEmail,
     sendAccountCreationConfirmationEmail,
     sendAccountUpdateConfirmationEmail,
     sendAccountDeletionConfirmationEmail,
+    sendEmailVerificationEmail,
+    sendEmailChangeConfirmationEmail,
     sendProjectCreationEmail,
     sendActionCreationEmail,
     sendProjectUpdateEmail,

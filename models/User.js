@@ -43,6 +43,26 @@ module.exports = (sequelize, DataTypes) => {
                 allowNull: false,
                 defaultValue: false
             },
+            // Verification de l'adresse courriel. `emailVerified` est le seul
+            // champ qui fait foi ; les jetons servent a la prouver.
+            emailVerified: {
+                type: DataTypes.BOOLEAN,
+                allowNull: false,
+                defaultValue: false,
+            },
+            emailVerifyToken: { type: DataTypes.STRING(64), allowNull: true },
+            emailVerifyExpiresAt: { type: DataTypes.DATE, allowNull: true },
+            // Adresse demandee mais NON encore confirmee (changement de courriel) :
+            // on n'ecrit dans `email` qu'apres confirmation depuis l'ancienne adresse.
+            pendingEmail: { type: DataTypes.STRING, allowNull: true },
+            // Incremente a chaque changement de mot de passe ou de courriel.
+            // Les jetons emis avant portent l'ancienne valeur et cessent d'etre
+            // acceptes : c'est l'invalidation des sessions.
+            tokenVersion: {
+                type: DataTypes.INTEGER,
+                allowNull: false,
+                defaultValue: 0,
+            },
             credibilityScore: {
                 type: DataTypes.FLOAT,
                 allowNull: false,

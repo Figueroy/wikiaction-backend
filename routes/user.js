@@ -6,12 +6,16 @@ const {
     signUpLimiter,
     forgotPasswordLimiter,
     otpVerifyLimiter,
+    verifyEmailLimiter,
 } = require("../middleware/rate-limit");
 
 const router = express.Router();
 
 router.post("/sign-up", signUpLimiter, userController.signUp);
 router.post("/log-in", logInLimiter, userController.logIn);
+// Confirmation d'adresse (inscription ou changement de courriel) : pas de jeton
+// d'authentification, c'est le jeton recu par courriel qui fait foi.
+router.post("/verify-email", verifyEmailLimiter, userController.verifyEmail);
 // ⛔ Endpoints agissant sur un compte : jeton obligatoire (le controleur verifie
 // en plus que le compte vise est bien celui du porteur du jeton).
 router.post("/deleteUser", checkAuthMiddleware.checkAuth, userController.deleteUser);
