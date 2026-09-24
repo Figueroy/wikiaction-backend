@@ -16,6 +16,11 @@ const {
     sendAccountDeletionConfirmationEmail,
 } = require("../helpers/emailService");
 
+// Nombre maximal de verifications ratees pour un meme code de reinitialisation.
+// Un code a 6 chiffres n'a que 1 000 000 de valeurs : sans plafond, il se
+// devine en quelques minutes malgre le delai d'expiration.
+const MAX_OTP_ATTEMPTS = 5;
+
 // Trace une connexion. Ne doit JAMAIS faire echouer une connexion :
 // toute erreur est consignee puis ignoree.
 async function enregistrerConnexion(req, { userId, email, methode }) {
@@ -598,6 +603,7 @@ async function forgotPassword(req, res) {
             {
                 otp: sentOTP,
                 otpExpiresAt: expiryTime,
+                otpAttempts: 0, // nouveau code = compteur remis a zero
             },
             { where: { email } }
         );
@@ -627,7 +633,16 @@ async function checkOTP(req, res) {
         }
 
         const user = await models.User.findOne({ where: { email } });
+
+        // ⛔ Plafond d'essais atteint : le code en cours est brule.
+        if (user && (user.otpAttempts || 0) >= MAX_OTP_ATTEMPTS) {
+            return res.status(429).json({
+                message: "Trop de tentatives de code. Demandez un nouveau code.",
+            });
+        }
+
         if (!user || user.otp !== otp) {
+            if (user) await user.update({ otpAttempts: (user.otpAttempts || 0) + 1 });
             return res.status(400).json({ message: "Invalid OTP" });
         }
 
@@ -635,6 +650,9 @@ async function checkOTP(req, res) {
         if (user.otpExpiresAt && new Date() > user.otpExpiresAt) {
             return res.status(400).json({ message: "OTP has expired" });
         }
+
+        // Code correct : le compteur repart de zero.
+        if (user.otpAttempts) await user.update({ otpAttempts: 0 });
 
         return res.status(200).json({ message: "OTP looks legit" });
     } catch (error) {
@@ -671,8 +689,20 @@ async function resetPassword(req, res) {
                 .status(400)
                 .json({ message: "No user found with this email" });
         }
+
+        // ⛔ Plafond d'essais + expiration. Le delai d'expiration n'etait PAS
+        // verifie ici : un code perime restait utilisable indefiniment.
+        if ((user.otpAttempts || 0) >= MAX_OTP_ATTEMPTS) {
+            return res.status(429).json({
+                message: "Trop de tentatives de code. Demandez un nouveau code.",
+            });
+        }
         if (otp !== user.otp) {
+            await user.update({ otpAttempts: (user.otpAttempts || 0) + 1 });
             return res.status(400).json({ message: "Invalid OTP" });
+        }
+        if (user.otpExpiresAt && new Date() > user.otpExpiresAt) {
+            return res.status(400).json({ message: "OTP has expired" });
         }
         // Hash new password
         const salt = await bcrypt.genSalt(10);

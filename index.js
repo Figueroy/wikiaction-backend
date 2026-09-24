@@ -3,6 +3,12 @@ const express = require("express");
 const bodyParser = require("body-parser");
 const app = express();
 
+// ⛔ Railway place le backend derriere UN proxy. Sans ce reglage, `req.ip`
+// vaut l'adresse interne du proxy pour tout le monde : la limitation des
+// tentatives compterait tous les visiteurs dans le meme seau (et les traces de
+// connexion enregistreraient la mauvaise adresse). 1 = un seul saut de confiance.
+app.set("trust proxy", 1);
+
 // route imports
 const userRoute = require("./routes/user");
 const projectRoute = require("./routes/project");

@@ -27,6 +27,14 @@ module.exports = (sequelize, DataTypes) => {
             email: { type: DataTypes.STRING, allowNull: false },
             password: { type: DataTypes.STRING, allowNull: false },
             otp: { type: DataTypes.STRING, allowNull: true }, // OTP stored as a string
+            // Nombre de verifications ratees pour le code en cours. Un code a
+            // 6 chiffres se devine par force brute : au-dela de quelques essais
+            // le code est invalide, meme s'il est encore dans le delai.
+            otpAttempts: {
+                type: DataTypes.INTEGER,
+                allowNull: false,
+                defaultValue: 0,
+            },
             language: { type: DataTypes.STRING, allowNull: false }, // has to be english or french
             otpExpiresAt: { type: DataTypes.DATE, allowNull: true }, // Expiration timestamp
             postalCode: { type: DataTypes.STRING(20), allowNull: true },

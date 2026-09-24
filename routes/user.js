@@ -1,17 +1,23 @@
 const express = require("express");
 const userController = require("../controllers/user.controller");
 const checkAuthMiddleware = require("../middleware/check-auth");
+const {
+    logInLimiter,
+    signUpLimiter,
+    forgotPasswordLimiter,
+    otpVerifyLimiter,
+} = require("../middleware/rate-limit");
 
 const router = express.Router();
 
-router.post("/sign-up", userController.signUp);
-router.post("/log-in", userController.logIn);
+router.post("/sign-up", signUpLimiter, userController.signUp);
+router.post("/log-in", logInLimiter, userController.logIn);
 // ⛔ Endpoints agissant sur un compte : jeton obligatoire (le controleur verifie
 // en plus que le compte vise est bien celui du porteur du jeton).
 router.post("/deleteUser", checkAuthMiddleware.checkAuth, userController.deleteUser);
-router.post("/forgotPassword", userController.forgotPassword);
-router.post("/checkOTP", userController.checkOTP);
-router.post("/resetPassword", userController.resetPassword);
+router.post("/forgotPassword", forgotPasswordLimiter, userController.forgotPassword);
+router.post("/checkOTP", otpVerifyLimiter, userController.checkOTP);
+router.post("/resetPassword", otpVerifyLimiter, userController.resetPassword);
 router.post("/resetUsername", checkAuthMiddleware.checkAuth, userController.resetUsername);
 router.post("/resetLanguage", checkAuthMiddleware.checkAuth, userController.resetLanguage);
 router.post("/resetPasswordNoOTP", checkAuthMiddleware.checkAuth, userController.resetPasswordNoOTP);

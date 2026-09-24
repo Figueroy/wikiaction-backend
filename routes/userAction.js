@@ -2,10 +2,12 @@ const express = require("express");
 const router = express.Router();
 const userActionController = require("../controllers/userAction.controller");
 const checkAuthMiddleware = require("../middleware/check-auth");
+const { engagementLimiter } = require("../middleware/rate-limit");
 
 router.post(
     "/signOrUnsignActions",
     checkAuthMiddleware.checkAuth,
+    engagementLimiter,
     userActionController.signOrUnsignActions
 );
 router.get("/usersInProject", userActionController.usersInProject);
@@ -17,6 +19,7 @@ router.get(
 
 router.post(
     "/signByEmail",
+    engagementLimiter,
     userActionController.signByEmail
 );
 
