@@ -415,7 +415,18 @@ async function togglePublished(req, res) {
         if (!project) return res.status(404).json({ message: "Project not found" });
         if (project.userId !== userData.id)
             return res.status(403).json({ message: "Unauthorized" });
-        await project.update({ isPublished: isPublished !== undefined ? isPublished : !project.isPublished });
+        const cible = isPublished !== undefined ? isPublished : !project.isPublished;
+        // Garde-fou : un projet publie sans aucune action (et sans sous-projet publie)
+        // affiche un seuil de 0 — bulle « 0 / 0 » dans le graphique, aucun engagement
+        // possible. On refuse la publication plutot que de laisser passer un projet vide.
+        if (cible) {
+            const nbActions = await models.Action.count({ where: { projectId: id } });
+            const nbSousProjets = await models.Project.count({ where: { parentProjectId: id, isPublished: true } });
+            if (nbActions === 0 && nbSousProjets === 0) {
+                return res.status(400).json({ message: "Un projet doit porter au moins une action (ou un sous-projet publie) avant d'etre publie" });
+            }
+        }
+        await project.update({ isPublished: cible });
         return res.status(200).json({ message: "Project publication status updated", project: { id: project.id, isPublished: project.isPublished } });
     } catch (error) { return res.status(500).json({ message: error.message }); }
 }
@@ -672,9 +683,14 @@ async function getMapMarkers(req, res) {
 async function getBubbleData(req, res) {
     try {
         const S = models.sequelize;
+        // parentProjectId est indispensable au graphique : un projet parent porte
+        // rarement ses propres actions (le seuil vit dans ses sous-projets). Sans
+        // cette colonne, un parent sans action sortait a `needed: 0` -> la bulle
+        // affichait « 0 / 0 » et un ratio arbitraire. Le frontend agrege la branche
+        // (getRollupThreshold, meme regle que la liste des projets).
         const projects = await models.Project.findAll({
             where: { isPublished: true },
-            attributes: ["id", "title", "translations", "scope", "isLaunched", "collection", "createdAt", "thresholdAggregation"],
+            attributes: ["id", "title", "translations", "scope", "isLaunched", "collection", "createdAt", "thresholdAggregation", "parentProjectId"],
         });
 
         const actions = await models.Action.findAll({
@@ -747,6 +763,8 @@ async function getBubbleData(req, res) {
                 isLaunched: p.isLaunched,
                 collection: p.collection,
                 createdAt: p.createdAt,
+                // Necessaire a l'agregation de la branche cote frontend (cf. plus haut).
+                parentProjectId: p.parentProjectId || null,
                 signers: shownSigners,
                 needed: shownNeeded,
                 thresholdAggregation: mode,
