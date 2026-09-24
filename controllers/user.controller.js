@@ -43,7 +43,6 @@ async function signUp(req, res) {
             password: plainTextPwd,
             language,
             postalCode,
-            isBot,
         } = req.body;
         const email = rawEmail?.toLowerCase(); // normalize email
 
@@ -97,13 +96,17 @@ async function signUp(req, res) {
         const hashedPassword = await bcrypt.hash(plainTextPwd, salt);
 
         // Create new user
+        // ⛔ isBot n'est JAMAIS lu depuis req.body : le statut bot exempte du
+        // garde-fou « engagez-vous d'abord » (createProject) et ne doit pas
+        // pouvoir etre auto-attribue par une inscription publique. Il est
+        // accorde uniquement par un script d'administration.
         const newUser = await models.User.create({
             username,
             email, // already normalized
             password: hashedPassword,
             language,
             postalCode: postalCode || null,
-            isBot: isBot || false,
+            isBot: false,
         });
 
         // Generate JWT with user ID
@@ -266,6 +269,13 @@ async function deleteUser(req, res) {
             return res.status(400).json({ message: "Missing id or email" });
         }
 
+        // ⛔ Suppression de compte : jeton obligatoire (checkAuth) ET le compte
+        // doit etre celui du porteur du jeton. Sans ce controle, un simple
+        // couple (id, email) suffisait a detruire un compte et tous ses projets.
+        if (Number(req.user.id) !== Number(id)) {
+            return res.status(403).json({ message: "Forbidden" });
+        }
+
         if (!validateEmail(email)) {
             return res
                 .status(400)
@@ -356,6 +366,11 @@ async function resetUsername(req, res) {
                 .json({ message: "Missing user information fields" });
         }
 
+        // ⛔ Changement de pseudo : jeton obligatoire ET compte personnel.
+        if (Number(req.user.id) !== Number(id)) {
+            return res.status(403).json({ message: "Forbidden" });
+        }
+
         if (!validateUsername(username)) {
             return res
                 .status(400)
@@ -425,6 +440,11 @@ async function resetLanguage(req, res) {
                 .json({ message: "Missing user information fields" });
         }
 
+        // ⛔ Changement de langue : jeton obligatoire ET compte personnel.
+        if (Number(req.user.id) !== Number(id)) {
+            return res.status(403).json({ message: "Forbidden" });
+        }
+
         if (!validateEmail(email)) {
             return res
                 .status(400)
@@ -479,6 +499,11 @@ async function resetPasswordNoOTP(req, res) {
             return res
                 .status(400)
                 .json({ message: "Missing user information fields" });
+        }
+
+        // ⛔ Jeton obligatoire ET compte personnel (en plus de l'ancien mot de passe).
+        if (Number(req.user.id) !== Number(id)) {
+            return res.status(403).json({ message: "Forbidden" });
         }
 
         // find by primary key that is Id:

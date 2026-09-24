@@ -6,13 +6,15 @@ const router = express.Router();
 
 router.post("/sign-up", userController.signUp);
 router.post("/log-in", userController.logIn);
-router.post("/deleteUser", userController.deleteUser);
+// ⛔ Endpoints agissant sur un compte : jeton obligatoire (le controleur verifie
+// en plus que le compte vise est bien celui du porteur du jeton).
+router.post("/deleteUser", checkAuthMiddleware.checkAuth, userController.deleteUser);
 router.post("/forgotPassword", userController.forgotPassword);
 router.post("/checkOTP", userController.checkOTP);
 router.post("/resetPassword", userController.resetPassword);
-router.post("/resetUsername", userController.resetUsername);
-router.post("/resetLanguage", userController.resetLanguage);
-router.post("/resetPasswordNoOTP", userController.resetPasswordNoOTP);
+router.post("/resetUsername", checkAuthMiddleware.checkAuth, userController.resetUsername);
+router.post("/resetLanguage", checkAuthMiddleware.checkAuth, userController.resetLanguage);
+router.post("/resetPasswordNoOTP", checkAuthMiddleware.checkAuth, userController.resetPasswordNoOTP);
 router.get("/credibility", userController.getCredibility);
 router.get("/public-profile", userController.getPublicProfile);
 router.get(
