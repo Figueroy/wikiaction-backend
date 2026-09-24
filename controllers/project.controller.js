@@ -99,7 +99,7 @@ async function readAllProjects(req, res) {
                 model: models.Action,
                 separate: true,
                 attributes: ["id", "peopleNeeded", "actionLocation", "actionAddress", "tags", "isPaid", "payDescription", "translations", "skills"],
-                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }]
+                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified"] }] }]
             }, {
                 model: models.Project,
                 as: "SubProjects",
@@ -166,7 +166,7 @@ async function readOneProjectById(req, res) {
             include: [{
                 model: models.Action,
                 separate: true,
-                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }]
+                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified"] }] }]
             }, {
                 model: models.User,
                 attributes: ["username", "isBot"]
@@ -366,7 +366,14 @@ async function toggleLaunchProject(req, res) {
             // sont pretes — le marche ne s'ouvre pourtant pas.
             if (project.thresholdAggregation === 'toutes') {
                 const projectWithActions = await models.Project.findByPk(id, {
-                    include: [{ model: models.Action, include: [{ model: models.UserAction, attributes: ['quantity'] }] }],
+                    include: [{
+                        model: models.Action,
+                        include: [{
+                            model: models.UserAction,
+                            attributes: ['quantity'],
+                            include: [{ model: models.User, attributes: ['emailVerified'] }],
+                        }],
+                    }],
                 });
                 const agg = aggregateProjectProgress(projectWithActions.Actions, 'toutes');
                 if (agg.progress < 1) {
@@ -393,7 +400,7 @@ async function readProjectsByUserId(req, res) {
             where: { userId: userData.id },
             include: [
                 { model: models.User, attributes: ["username", "isBot"] },
-                { model: models.Action, separate: true, include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }] }
+                { model: models.Action, separate: true, include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified"] }] }] }
             ]
         });
         return res.status(200).json({
@@ -654,7 +661,7 @@ async function getMapMarkers(req, res) {
                 model: models.Action,
                 attributes: ["id", "title", "peopleNeeded", "tags", "isPaid", "payDescription", "actionLocation", "actionAddress"],
                 include: [{ model: models.UserAction, attributes: ["userId", "actionId"],
-                    include: [{ model: models.User, attributes: ["credibilityScore", "isBot"] }]
+                    include: [{ model: models.User, attributes: ["credibilityScore", "isBot", "emailVerified"] }]
                 }]
             }],
             order: [["createdAt", "DESC"]],
@@ -746,12 +753,20 @@ async function getBubbleData(req, res) {
 
         // Comptage par action : SUM(quantity) si unite d'engagement, sinon COUNT des engagements.
         // Fidele a rawSignerCount() du frontend, qui fait `ua.quantity || 1`.
+        // ⛔ Le JOIN sur Users avec `emailVerified: true` ecarte les engagements
+        // des adresses non confirmees (cf. engagementCompte dans projectThreshold.js).
         const rows = await models.UserAction.findAll({
             attributes: [
                 "actionId",
                 [S.fn("COUNT", S.literal("*")), "cnt"],
                 [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("quantity"), 0), 1)), "qty"],
             ],
+            include: [{
+                model: models.User,
+                attributes: [],
+                required: true,
+                where: { emailVerified: true },
+            }],
             group: ["actionId"],
             raw: true,
         });
@@ -870,7 +885,9 @@ async function getListData(req, res) {
                 [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("quantity"), 0), 1)), "qty"],
                 [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("User.credibilityScore"), 0), 1)), "wsum"],
             ],
-            include: [{ model: models.User, attributes: [] }],
+            // ⛔ `required: true` = INNER JOIN, indispensable : un LEFT JOIN
+            // laisserait passer les engagements non verifies (User a NULL).
+            include: [{ model: models.User, attributes: [], required: true, where: { emailVerified: true } }],
             group: [S.col("UserAction.actionId")],
             raw: true,
         });

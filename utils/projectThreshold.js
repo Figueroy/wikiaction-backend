@@ -65,7 +65,13 @@ async function getProjectProgress(projectId, visited = new Set()) {
     const project = await models.Project.findByPk(projectId, {
         include: [{
             model: models.Action,
-            include: [{ model: models.UserAction, attributes: ['userId', 'actionId', 'quantity'] }]
+            include: [{
+                model: models.UserAction,
+                attributes: ['userId', 'actionId', 'quantity'],
+                // emailVerified sert a ecarter les engagements non verifies
+                // (cf. engagementCompte).
+                include: [{ model: models.User, attributes: ['emailVerified'] }],
+            }]
         }]
     });
 
@@ -77,11 +83,12 @@ async function getProjectProgress(projectId, visited = new Set()) {
     if (project.Actions) {
         directThreshold = project.Actions.reduce((sum, a) => sum + (a.peopleNeeded || 0), 0);
         directEngaged = project.Actions.reduce((sum, a) => {
-            if (!a.UserActions || a.UserActions.length === 0) return sum;
+            const uas = (a.UserActions || []).filter(engagementCompte);
+            if (uas.length === 0) return sum;
             if (a.engagementUnit) {
-                return sum + a.UserActions.reduce((s, ua) => s + (ua.quantity || 1), 0);
+                return sum + uas.reduce((s, ua) => s + (ua.quantity || 1), 0);
             }
-            return sum + a.UserActions.length;
+            return sum + uas.length;
         }, 0);
     }
 
@@ -135,9 +142,26 @@ async function getChildContribution(childProjectId, parentProjectId) {
  * @param {string} projectId
  * @returns {{actions: Array, actionsTotal: number, actionsMet: number, allMet: boolean, unmet: Array}}
  */
+/**
+ * Un engagement compte-t-il dans le seuil ?
+ *
+ * ⛔ Le defaut est de COMPTER. Un engagement ne cesse de compter que si
+ * l'utilisateur est explicitement marque `emailVerified === false`. C'est
+ * volontaire : un `include` qui oublierait `emailVerified` (ou une requete qui
+ * ne joint pas `User`) ne doit JAMAIS faire s'effondrer les seuils — le pire
+ * cas acceptable est de compter un engagement non verifie, pas de ramener
+ * tous les projets a 0 %.
+ *
+ * Les comptes anterieurs a la verification d'adresse ont ete marques verifies
+ * en base : cette regle ne change donc rien pour eux.
+ */
+function engagementCompte(ua) {
+    return !(ua && ua.User && ua.User.emailVerified === false);
+}
+
 function computeActionsProgress(actions) {
     const rows = (actions || []).map((a) => {
-        const uas = a.UserActions || [];
+        const uas = (a.UserActions || []).filter(engagementCompte);
         const engaged = uas.reduce((s, ua) => s + (a.engagementUnit ? (ua.quantity || 1) : 1), 0);
         const needed = a.peopleNeeded || 0;
         // 'active' est une valeur historique des scripts de retrofit = '1' (immediat)
