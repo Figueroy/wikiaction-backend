@@ -145,17 +145,23 @@ async function getChildContribution(childProjectId, parentProjectId) {
 /**
  * Un engagement compte-t-il dans le seuil ?
  *
- * ⛔ Le defaut est de COMPTER. Un engagement ne cesse de compter que si
- * l'utilisateur est explicitement marque `emailVerified === false`. C'est
- * volontaire : un `include` qui oublierait `emailVerified` (ou une requete qui
- * ne joint pas `User`) ne doit JAMAIS faire s'effondrer les seuils — le pire
- * cas acceptable est de compter un engagement non verifie, pas de ramener
- * tous les projets a 0 %.
+ * ⛔ REGLE DESACTIVEE (decision utilisateur, 2026-09-24) : un compte non verifie
+ * compte normalement dans les seuils. La verification d'adresse reste en place
+ * (colonne, jetons, courriels, point d'entree) et l'information est disponible
+ * partout : pour reactiver la regle, passer le drapeau a `true` ET remettre les
+ * JOIN `required: true, where: { emailVerified: true }` de getBubbleData et
+ * getListData (project.controller.js) — sinon ces deux agregations SQL
+ * continueraient de filtrer a elles seules.
  *
- * Les comptes anterieurs a la verification d'adresse ont ete marques verifies
- * en base : cette regle ne change donc rien pour eux.
+ * Historique de la conception (si reactivation) : le defaut etait de COMPTER, un
+ * engagement ne cessait de compter que si l'utilisateur etait explicitement
+ * `emailVerified === false`, pour qu'un `include` oublie ne fasse jamais
+ * s'effondrer les seuils.
  */
+const EXIGER_VERIFICATION_POUR_COMPTER = false;
+
 function engagementCompte(ua) {
+    if (!EXIGER_VERIFICATION_POUR_COMPTER) return true;
     return !(ua && ua.User && ua.User.emailVerified === false);
 }
 

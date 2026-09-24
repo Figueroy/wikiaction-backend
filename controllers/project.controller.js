@@ -761,12 +761,10 @@ async function getBubbleData(req, res) {
                 [S.fn("COUNT", S.literal("*")), "cnt"],
                 [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("quantity"), 0), 1)), "qty"],
             ],
-            include: [{
-                model: models.User,
-                attributes: [],
-                required: true,
-                where: { emailVerified: true },
-            }],
+            // REGLE DESACTIVEE (decision utilisateur, 2026-09-24) : les engagements
+            // des comptes non verifies comptent normalement. A reactiver en meme
+            // temps que EXIGER_VERIFICATION_POUR_COMPTER (projectThreshold.js) :
+            // remettre ici un include INNER JOIN sur Users avec emailVerified true.
             group: ["actionId"],
             raw: true,
         });
@@ -885,9 +883,8 @@ async function getListData(req, res) {
                 [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("quantity"), 0), 1)), "qty"],
                 [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("User.credibilityScore"), 0), 1)), "wsum"],
             ],
-            // ⛔ `required: true` = INNER JOIN, indispensable : un LEFT JOIN
-            // laisserait passer les engagements non verifies (User a NULL).
-            include: [{ model: models.User, attributes: [], required: true, where: { emailVerified: true } }],
+            // REGLE DESACTIVEE (decision utilisateur) : voir bubbleData ci-dessus.
+            include: [{ model: models.User, attributes: [] }],
             group: [S.col("UserAction.actionId")],
             raw: true,
         });
