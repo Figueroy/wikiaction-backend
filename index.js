@@ -48,11 +48,24 @@ app.use((req, res, next) => {
 // Sante : reponse volontairement minimale (aucune requete en base).
 // Sert au maintien en vie du service — Railway endort le backend apres ~5 min sans
 // trafic, et le premier visiteur suivant recoit une erreur 522 de Cloudflare.
+let KEEPALIVE_PINGS = 0;
+// Dernier passage du vidage automatique des courriels (observe depuis /health).
+let VIDAGE_DERNIER = null;
+let KEEPALIVE_LAST = null;
 app.get("/health", (req, res) => {
+    // Le planificateur s'annonce avec x-keepalive: cron -> preuve observable qu'il tourne
+    // (le compteur et l'uptime repartent a zero a chaque redemarrage du service).
+    if (req.headers["x-keepalive"] === "cron") {
+        KEEPALIVE_PINGS += 1;
+        KEEPALIVE_LAST = new Date().toISOString();
+    }
     res.status(200).json({
         ok: true,
         uptime: Math.round(process.uptime()),
         moment: new Date().toISOString(),
+        keepalive_pings: KEEPALIVE_PINGS,
+        keepalive_last: KEEPALIVE_LAST,
+        courriels_dernier_vidage: VIDAGE_DERNIER,
     });
 });
 
@@ -67,6 +80,29 @@ app.use("/cronjob", cronJobRoute);
 app.use("/message", messageRoute);
 app.use("/meta", metaRoute);
 app.use("/admin", adminRoute);
+
+// Vidage automatique de la file des courriels de palier.
+// Le backend s'en charge lui-meme (toutes les 3 min, lot de 5) : le planificateur
+// externe n'a donc AUCUN secret a detenir, il ne sert qu'a garder le service eveille.
+// Plafond quotidien et etalement restent la responsabilite de helpers/emailQueue.js.
+if (process.env.EMAIL_AUTOSEND !== "false") {
+    const emailQueue = require("./helpers/emailQueue");
+    const PERIODE_MS = parseInt(process.env.EMAIL_AUTOSEND_PERIOD_MS || "180000", 10);
+    const unVidage = async (origine) => {
+        try {
+            const r = await emailQueue.flush({ batch: 5 });
+            VIDAGE_DERNIER = { moment: new Date().toISOString(), origine, ...r };
+        } catch (e) {
+            VIDAGE_DERNIER = { moment: new Date().toISOString(), origine, erreur: String(e.message).slice(0, 200) };
+            console.error("vidage " + origine + " :", e.message);
+        }
+    };
+    setTimeout(() => {
+        unVidage("demarrage");
+        setInterval(() => unVidage("periodique"), PERIODE_MS);
+    }, 60000);
+    console.log(`Vidage automatique des courriels actif (toutes les ${Math.round(PERIODE_MS / 1000)} s)`);
+}
 
 // Listen on pc port
 const PORT = process.env.PORT || 3000;

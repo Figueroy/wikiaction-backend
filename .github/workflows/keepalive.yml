@@ -1,0 +1,44 @@
+name: Maintien en vie du backend
+
+# POURQUOI
+# Railway endort le backend apres ~5 minutes sans trafic, et le premier visiteur suivant
+# recoit une erreur 522 de Cloudflare. C'est le mode de defaillance n°1 d'un site a faible
+# trafic : le site est « down » alors que rien n'est casse.
+# Cet appel leger, toutes les 5 minutes, garde le service eveille.
+#
+# Aucun secret n'est necessaire : /health n'exige aucune authentification et ne touche pas
+# la base de donnees. Le vidage des courriels, lui, est fait par le backend lui-meme.
+#
+# NOTE : GitHub peut decaler un declenchement planifie de quelques minutes quand ses
+# serveurs sont charges. Si des 522 reapparaissent, la parade est un Worker Cloudflare
+# (workers/keepalive, deja dans ce depot) : cadence de 3 minutes, mais il faut ajouter la
+# permission « Workers Scripts: Edit » au jeton Cloudflare.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reveiller le backend
+        run: |
+          URL=https://wikiaction-backend-production.up.railway.app/health
+          code=$(curl -s -o /tmp/sante.json -w '%{http_code}' --max-time 45 \
+                 -H 'x-keepalive: cron' "$URL" || true)
+          echo "premier appel : HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "reprise dans 25 s (un premier appel peut tomber pendant le reveil)"
+            sleep 25
+            code=$(curl -s -o /tmp/sante.json -w '%{http_code}' --max-time 45 \
+                   -H 'x-keepalive: cron' "$URL" || true)
+            echo "second appel : HTTP $code"
+          fi
+          head -c 400 /tmp/sante.json || true
+          # Un 522 passager n'est pas une panne : ne jamais faire echouer ce planificateur.
+          exit 0

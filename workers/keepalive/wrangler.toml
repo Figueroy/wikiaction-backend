@@ -1,0 +1,19 @@
+# Wikiaction — planificateur (maintien en vie + vidage de la file d'emails).
+# Declencheur : toutes les 3 minutes. Le backend Railway s'endort apres ~5 min sans
+# trafic (le visiteur suivant recoit un 522) ; 3 minutes laisse une marge.
+#
+# Deploiement :
+#   cd workers/keepalive
+#   CLOUDFLARE_API_TOKEN=$(...) CLOUDFLARE_ACCOUNT_ID=467c2cb1fd6c9debee232698d0f8e434 wrangler deploy
+# Secret requis (jamais dans le depot) :
+#   wrangler secret put ADMIN_KEY
+
+name = "wikiaction-keepalive"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+
+[triggers]
+crons = ["*/3 * * * *"]
+
+[observability]
+enabled = true

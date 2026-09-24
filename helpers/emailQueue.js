@@ -55,7 +55,7 @@ async function enqueue({ toEmail, kind = "threshold", dedupeKey, payload }) {
 }
 
 async function pendingCount() {
-    return models.EmailQueue.count({ where: { status: "pending" } });
+    return models.EmailQueue.count({ where: { status: { [Op.in]: ["pending", "sending"] } } });
 }
 
 async function sentToday() {
@@ -83,11 +83,32 @@ async function flush(opts = {}) {
         return { sent: 0, failed: 0, dailySent: dejaEnvoyes, cap, remaining: enAttente, reason: "plafond quotidien atteint" };
     }
 
+    // Remise en file des envois interrompus (processus recycle en plein envoi).
+    await models.EmailQueue.update(
+        { status: "pending" },
+        {
+            where: {
+                status: "sending",
+                updatedAt: { [Op.lt]: new Date(Date.now() - 10 * 60 * 1000) },
+            },
+        }
+    );
+
     const lots = await models.EmailQueue.findAll({
         where: { status: "pending" },
         order: [["createdAt", "ASC"]],
         limit: limite,
     });
+
+    // Revendication atomique : une ligne ne peut etre envoyee que par un seul passage
+    // (utile des qu'il y a plus d'une instance du backend).
+    if (lots.length) {
+        const ids = lots.map((r) => r.id);
+        await models.EmailQueue.update(
+            { status: "sending", updatedAt: new Date() },
+            { where: { id: { [Op.in]: ids }, status: "pending" } }
+        );
+    }
 
     if (dryRun) {
         return {

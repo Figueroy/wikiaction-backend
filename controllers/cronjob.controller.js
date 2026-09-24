@@ -298,13 +298,7 @@ async function sendRemindersToAllUsersSignedtothisAction(action) {
 
 async function flushEmails(req, res) {
     try {
-        // Meme protection que sendActionReminders : en-tete "Pass <CRON_SECRET>".
-        const incomingPwd = req.headers.authorization?.split(" ")[1];
-        const expectedPwd = process.env.CRON_SECRET;
-        if (!expectedPwd || !incomingPwd || incomingPwd !== expectedPwd) {
-            return res.status(401).json({ message: "Unauthorized: incorrect cron pass provided" });
-        }
-
+        // Authentification assuree par cronAuth (route) : secret cron ou cle d'administration.
         const dryRun = req.query.dry === "1";
         const batch = req.query.batch ? parseInt(req.query.batch, 10) : undefined;
 
