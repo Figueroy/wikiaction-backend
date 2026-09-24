@@ -53,8 +53,18 @@ module.exports = (sequelize, DataTypes) => {
             emailVerifyToken: { type: DataTypes.STRING(64), allowNull: true },
             emailVerifyExpiresAt: { type: DataTypes.DATE, allowNull: true },
             // Adresse demandee mais NON encore confirmee (changement de courriel) :
-            // on n'ecrit dans `email` qu'apres confirmation depuis l'ancienne adresse.
+            // on n'ecrit dans `email` qu'apres confirmation depuis l'ANCIENNE
+            // adresse **et** depuis la NOUVELLE (cf. emailChangeToken / pendingEmailToken).
             pendingEmail: { type: DataTypes.STRING, allowNull: true },
+            // Etape 1 : jeton envoye a l'ANCIENNE adresse. Autorise a poursuivre.
+            emailChangeToken: { type: DataTypes.STRING(64), allowNull: true },
+            emailChangeTokenExpiresAt: { type: DataTypes.DATE, allowNull: true },
+            // Etape 2 : jeton envoye a la NOUVELLE adresse. C'est lui, et lui seul,
+            // qui prouve qu'on possede l'adresse demandee.
+            // ⛔ Délibérément DISTINCT de emailVerifyToken (inscription) : les deux
+            // parcours ne doivent pas s'écraser l'un l'autre.
+            pendingEmailToken: { type: DataTypes.STRING(64), allowNull: true },
+            pendingEmailTokenExpiresAt: { type: DataTypes.DATE, allowNull: true },
             // Incremente a chaque changement de mot de passe ou de courriel.
             // Les jetons emis avant portent l'ancienne valeur et cessent d'etre
             // acceptes : c'est l'invalidation des sessions.

@@ -445,6 +445,43 @@ async function sendEmailChangeConfirmationEmail(emailAncienne, username, languag
     await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email: emailAncienne }], subject, htmlContent });
 }
 
+// Etape 2 : envoye a la NOUVELLE adresse. C'est la seule preuve qu'on la possede.
+// Tant que ce lien n'est pas suivi, l'adresse du compte ne change pas.
+async function sendNewAddressConfirmationEmail(nouvelleAdresse, username, language, token) {
+    const t = i18n(language);
+    const url = BASE_URL + "/verifier-courriel?token=" + token;
+    const subject =
+        language === "fr" ? "Confirmez votre nouvelle adresse courriel" :
+        language === "es" ? "Confirma tu nueva direccion de correo" :
+        language === "it" ? "Conferma il tuo nuovo indirizzo email" :
+        language === "hi" ? "Apna naya email pata confirm karen" :
+        "Confirm your new email address";
+    const htmlContent = buildEmailHtml(t, [
+        language === "fr" ? "Votre compte Wikiaction demande a utiliser <strong>" + nouvelleAdresse + "</strong> comme nouvelle adresse courriel." :
+        language === "es" ? "Tu cuenta de Wikiaction solicita usar <strong>" + nouvelleAdresse + "</strong> como nueva direccion de correo." :
+        language === "it" ? "Il tuo account Wikiaction chiede di usare <strong>" + nouvelleAdresse + "</strong> come nuovo indirizzo email." :
+        language === "hi" ? "Aapka Wikiaction account <strong>" + nouvelleAdresse + "</strong> ko naya email pata banana chahta hai." :
+        "Your Wikiaction account requests to use <strong>" + nouvelleAdresse + "</strong> as its new email address.",
+        language === "fr" ? "Confirmez ci-dessous pour prouver que vous possedez bien cette adresse. Sans cette confirmation, l'adresse du compte reste inchangee." :
+        language === "es" ? "Confirma abajo para demostrar que posees esta direccion. Sin esta confirmacion, la direccion de la cuenta no cambia." :
+        language === "it" ? "Conferma qui sotto per dimostrare che possiedi questo indirizzo. Senza conferma, l'indirizzo dell'account resta invariato." :
+        language === "hi" ? "Neeche confirm karen ki yeh pata aapka hai. Bina pushti ke account ka pata nahin badlega." :
+        "Confirm below to prove you own this address. Without it, the account address stays unchanged.",
+        language === "fr" ? "Ce lien est valable 24 heures. Si vous n'etes pas a l'origine de cette demande, ignorez ce message : votre adresse actuelle reste inchangee." :
+        language === "es" ? "Este enlace es valido durante 24 horas. Si no hiciste esta solicitud, ignora este mensaje: tu direccion actual no cambia." :
+        language === "it" ? "Questo link e valido per 24 ore. Se non sei all'origine della richiesta, ignora questo messaggio: il tuo indirizzo attuale resta invariato." :
+        language === "hi" ? "Yeh link 24 ghante tak valid hai. Agar yeh anurodh aapne nahin kiya, is sandesh ko nazarandaz karen: aapka vartaman pata nahin badlega." :
+        "This link is valid for 24 hours. If you did not make this request, ignore this message: your current address stays unchanged.",
+    ],
+        language === "fr" ? "Confirmer ma nouvelle adresse" :
+        language === "es" ? "Confirmar mi nueva direccion" :
+        language === "it" ? "Conferma il mio nuovo indirizzo" :
+        language === "hi" ? "Mera naya pata confirm karen" :
+        "Confirm my new address",
+        url);
+    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email: nouvelleAdresse }], subject, htmlContent });
+}
+
 module.exports = {
     sendOTPEmail,
     sendAccountCreationConfirmationEmail,
@@ -452,6 +489,7 @@ module.exports = {
     sendAccountDeletionConfirmationEmail,
     sendEmailVerificationEmail,
     sendEmailChangeConfirmationEmail,
+    sendNewAddressConfirmationEmail,
     sendProjectCreationEmail,
     sendActionCreationEmail,
     sendProjectUpdateEmail,

@@ -18,6 +18,7 @@ const {
     sendAccountDeletionConfirmationEmail,
     sendEmailVerificationEmail,
     sendEmailChangeConfirmationEmail,
+    sendNewAddressConfirmationEmail,
 } = require("../helpers/emailService");
 
 // Duree de vie des liens de confirmation.
@@ -788,38 +789,98 @@ async function verifyEmail(req, res) {
             return res.status(400).json({ message: "Missing token" });
         }
 
-        const user = await models.User.findOne({ where: { emailVerifyToken: token } });
-        if (!user) {
-            return res.status(400).json({ message: "Lien invalide ou deja utilise" });
+        // ⛔ Trois jetons DISTINCTS, dans cet ordre :
+        //   1. emailVerifyToken   -> verification de l'adresse a l'inscription
+        //   2. emailChangeToken   -> changement d'adresse, etape 1 (lien recu a l'ANCIENNE adresse)
+        //   3. pendingEmailToken  -> changement d'adresse, etape 2 (lien recu a la NOUVELLE adresse)
+        // L'adresse ne change qu'a l'etape 3 : declarer une adresse qu'on ne
+        // possede pas ne suffit donc plus a la faire enregistrer comme verifiee.
+
+        // --- 1. Verification d'adresse a l'inscription ---
+        const parInscription = await models.User.findOne({ where: { emailVerifyToken: token } });
+        if (parInscription) {
+            if (parInscription.emailVerifyExpiresAt && new Date() > parInscription.emailVerifyExpiresAt) {
+                return res.status(400).json({ message: "Lien expire. Demandez-en un nouveau." });
+            }
+            await parInscription.update({
+                emailVerified: true,
+                emailVerifyToken: null,
+                emailVerifyExpiresAt: null,
+            });
+            return res.status(200).json({
+                message: "Adresse courriel confirmee",
+                emailChanged: false,
+                email: parInscription.email,
+            });
         }
 
-        if (user.emailVerifyExpiresAt && new Date() > user.emailVerifyExpiresAt) {
-            return res.status(400).json({ message: "Lien expire. Demandez-en un nouveau." });
+        // --- 2. Changement d'adresse, etape 1 : lien recu a l'ANCIENNE adresse ---
+        const parAncienne = await models.User.findOne({ where: { emailChangeToken: token } });
+        if (parAncienne) {
+            if (parAncienne.emailChangeTokenExpiresAt && new Date() > parAncienne.emailChangeTokenExpiresAt) {
+                return res.status(400).json({ message: "Lien expire. Refaites la demande." });
+            }
+            const nouvelle = parAncienne.pendingEmail;
+            if (!nouvelle) {
+                await parAncienne.update({ emailChangeToken: null, emailChangeTokenExpiresAt: null });
+                return res.status(400).json({ message: "Aucun changement d'adresse en attente" });
+            }
+            // L'ancienne adresse est confirmee : on envoie le SECOND lien a la
+            // nouvelle adresse. `email` n'est TOUJOURS pas modifie.
+            const jetonNouvelle = nouveauJeton();
+            await parAncienne.update({
+                emailChangeToken: null,
+                emailChangeTokenExpiresAt: null,
+                pendingEmailToken: jetonNouvelle,
+                pendingEmailTokenExpiresAt: new Date(Date.now() + DUREE_VERIF_CHANGEMENT_MS),
+            });
+            await sendNewAddressConfirmationEmail(nouvelle, parAncienne.username, parAncienne.language, jetonNouvelle);
+            return res.status(200).json({
+                message: "Un second lien de confirmation a ete envoye a la nouvelle adresse",
+                step: "new-address-pending",
+                pendingNewEmail: nouvelle,
+                emailChanged: false,
+                email: parAncienne.email,
+            });
         }
 
-        const updates = {
-            emailVerified: true,
-            emailVerifyToken: null,
-            emailVerifyExpiresAt: null,
-        };
-
-        let changementAdresse = false;
-        if (user.pendingEmail) {
-            updates.email = user.pendingEmail;
-            updates.pendingEmail = null;
-            updates.tokenVersion = (user.tokenVersion || 0) + 1;
-            changementAdresse = true;
+        // --- 3. Changement d'adresse, etape 2 : lien recu a la NOUVELLE adresse ---
+        const parNouvelle = await models.User.findOne({ where: { pendingEmailToken: token } });
+        if (parNouvelle) {
+            if (parNouvelle.pendingEmailTokenExpiresAt && new Date() > parNouvelle.pendingEmailTokenExpiresAt) {
+                return res.status(400).json({ message: "Lien expire. Refaites la demande." });
+            }
+            const nouvelle = parNouvelle.pendingEmail;
+            if (!nouvelle) {
+                await parNouvelle.update({ pendingEmailToken: null, pendingEmailTokenExpiresAt: null });
+                return res.status(400).json({ message: "Aucun changement d'adresse en attente" });
+            }
+            // L'adresse a pu etre prise entre-temps : on revérifie avant d'ecrire.
+            const dejaPrise = await models.User.findOne({ where: { email: nouvelle } });
+            if (dejaPrise && Number(dejaPrise.id) !== Number(parNouvelle.id)) {
+                await parNouvelle.update({
+                    pendingEmail: null,
+                    pendingEmailToken: null,
+                    pendingEmailTokenExpiresAt: null,
+                });
+                return res.status(409).json({ message: "Cette adresse est deja utilisee" });
+            }
+            await parNouvelle.update({
+                email: nouvelle,
+                emailVerified: true,
+                pendingEmail: null,
+                pendingEmailToken: null,
+                pendingEmailTokenExpiresAt: null,
+                tokenVersion: (parNouvelle.tokenVersion || 0) + 1,
+            });
+            return res.status(200).json({
+                message: "Adresse courriel modifiee et confirmee",
+                emailChanged: true,
+                email: nouvelle,
+            });
         }
 
-        await user.update(updates);
-
-        return res.status(200).json({
-            message: changementAdresse
-                ? "Adresse courriel modifiee et confirmee"
-                : "Adresse courriel confirmee",
-            emailChanged: changementAdresse,
-            email: user.email,
-        });
+        return res.status(400).json({ message: "Lien invalide ou deja utilise" });
     } catch (error) {
         console.error("verifyEmail error:", error);
         return res.status(500).json({ message: error.message || "Internal Server Error" });
@@ -1011,8 +1072,14 @@ async function updateProfile(req, res) {
                 }
                 const jeton = nouveauJeton();
                 updates.pendingEmail = normalizedEmail;
-                updates.emailVerifyToken = jeton;
-                updates.emailVerifyExpiresAt = new Date(Date.now() + DUREE_VERIF_CHANGEMENT_MS);
+                // ⛔ Jeton DEDIÉ au changement d'adresse. Ne PAS reutiliser
+                // `emailVerifyToken` (celui de l'inscription) : les deux parcours
+                // s'ecraseraient l'un l'autre.
+                updates.emailChangeToken = jeton;
+                updates.emailChangeTokenExpiresAt = new Date(Date.now() + DUREE_VERIF_CHANGEMENT_MS);
+                // Une demande precedente est abandonnee : son second jeton ne vaut plus.
+                updates.pendingEmailToken = null;
+                updates.pendingEmailTokenExpiresAt = null;
                 demandeChangement = { jeton, nouvelle: normalizedEmail };
             }
         }
@@ -1048,9 +1115,10 @@ async function updateProfile(req, res) {
 
         return res.status(200).json({
             message: demandeChangement
-                ? "Un lien de confirmation a ete envoye a votre adresse actuelle"
+                ? "Premiere confirmation envoyee a votre adresse actuelle (etape 1 sur 2)"
                 : "Profile updated successfully",
             pendingEmailChange: demandeChangement ? demandeChangement.nouvelle : null,
+            confirmationStep: demandeChangement ? 1 : null,
             user: {
                 id: user.id,
                 username: user.username,
