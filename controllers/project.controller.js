@@ -7,7 +7,7 @@ const {
     sendDeletionEmail,
     detectProjectLanguage,
 } = require("../helpers/emailService");
-const { computeActionsProgress, getActionsProgress, aggregateRows } = require("../utils/projectThreshold");
+const { computeActionsProgress, getActionsProgress, aggregateRows, aggregateProjectProgress } = require("../utils/projectThreshold");
 
 const validateEmail = (email) => /^[\s@]+@[\s@]+\.[\s@]+$/.test(email);
 
@@ -206,7 +206,10 @@ async function readOneProjectById(req, res) {
         // Progression action par action : sert au frontend pour afficher
         // "n/N actions declenchees" (un projet ne se lance que si toutes le sont).
         const actionsProgress = computeActionsProgress(project.Actions);
-        return res.status(200).json({ message: "Project Found !", project, actionsProgress });
+        // Progression agregee (mode 'somme' ou 'toutes') : le frontend affiche cette valeur
+        // au lieu de la recalculer. `sides` n'est rempli qu'en mode 'toutes'.
+        const aggregation = aggregateProjectProgress(project.Actions, project.thresholdAggregation);
+        return res.status(200).json({ message: "Project Found !", project, actionsProgress, aggregation });
     } catch (error) { return res.status(500).json({ message: error.message }); }
 }
 
@@ -346,6 +349,25 @@ async function toggleLaunchProject(req, res) {
                     unmet: progress.unmet,
                 });
             }
+            // Mode 'toutes' (marche a deux cotes) : les actions qui ATTENDENT le seuil sont
+            // elles aussi bloquantes au lancement. Sans ce garde-fou un projet affichant
+            // 0 % (aucun voyageur) pourrait etre lance des que ses actions preparatoires
+            // sont pretes — le marche ne s'ouvre pourtant pas.
+            if (project.thresholdAggregation === 'toutes') {
+                const projectWithActions = await models.Project.findByPk(id, {
+                    include: [{ model: models.Action, include: [{ model: models.UserAction, attributes: ['quantity'] }] }],
+                });
+                const agg = aggregateProjectProgress(projectWithActions.Actions, 'toutes');
+                if (agg.progress < 1) {
+                    return res.status(409).json({
+                        message: "Lancement refusé en mode « chaque côté à son seuil » : un côté n'a pas atteint son seuil.",
+                        thresholdAggregation: 'toutes',
+                        progress: agg.progress,
+                        blocking: agg.bottleneck,
+                        sides: agg.sides,
+                    });
+                }
+            }
         }
 
         await project.update({ isLaunched });
@@ -363,7 +385,20 @@ async function readProjectsByUserId(req, res) {
                 { model: models.Action, separate: true, include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot"] }] }] }
             ]
         });
-        return res.status(200).json({ message: "Projects by user retrieved successfully", projects });
+        return res.status(200).json({
+            message: "Projects by user retrieved successfully",
+            // Progression calculee cote serveur (une seule source pour les 4 rendus de carte).
+            // `sides` n'est rempli qu'en mode 'toutes'.
+            projects: projects.map(p => {
+                const j = p.toJSON();
+                const mode = j.thresholdAggregation === 'toutes' ? 'toutes' : 'somme';
+                const agg = aggregateProjectProgress(j.Actions, mode);
+                j.thresholdAggregation = mode;
+                j.progress = agg.progress;
+                if (agg.sides.length) j.sides = agg.sides;
+                return j;
+            }),
+        });
     } catch (error) { return res.status(500).json({ message: error.message }); }
 }
 

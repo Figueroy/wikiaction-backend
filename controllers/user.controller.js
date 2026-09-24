@@ -1,6 +1,7 @@
 const models = require("../models");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
+const { aggregateProjectProgress } = require("../utils/projectThreshold");
 const {
     validateEmail,
     validateUsername,
@@ -726,14 +727,14 @@ async function getPublicProfile(req, res) {
         // Projects created by this user (with actions + signers for engagement %)
         const allProjects = await models.Project.findAll({
             where: { userId },
-            attributes: ["id", "title", "description", "scope", "location", "collection", "isLaunched", "isPublished", "createdAt"],
+            attributes: ["id", "title", "description", "scope", "location", "collection", "isLaunched", "isPublished", "createdAt", "thresholdAggregation"],
             include: [
                 {
                     model: models.Action,
-                    attributes: ["id", "title", "peopleNeeded"],
+                    attributes: ["id", "title", "peopleNeeded", "actB4Threshold", "engagementUnit"],
                     include: [{
                         model: models.UserAction,
-                        attributes: ["userId", "actionId"],
+                        attributes: ["userId", "actionId", "quantity"],
                         include: [{ model: models.User, attributes: ["credibilityScore", "isBot"] }]
                     }]
                 }
@@ -742,9 +743,20 @@ async function getPublicProfile(req, res) {
         });
 
         // Hide drafts (isPublished === false) from public profiles
-        const projectsCreated = isOwnProfile
+        // La progression est calculee ICI, cote serveur, selon le mode d'agregation du projet :
+        // le navigateur affiche la valeur recue au lieu de la recalculer (une seule source).
+        const projectsCreated = (isOwnProfile
             ? allProjects
-            : allProjects.filter(p => p.isPublished !== false);
+            : allProjects.filter(p => p.isPublished !== false)
+        ).map(p => {
+            const j = p.toJSON();
+            const mode = j.thresholdAggregation === 'toutes' ? 'toutes' : 'somme';
+            const agg = aggregateProjectProgress(j.Actions, mode);
+            j.thresholdAggregation = mode;
+            j.progress = agg.progress;
+            if (agg.sides.length) j.sides = agg.sides;
+            return j;
+        });
 
         // Actions signed by this user — filter based on own vs public view
         const actionsWhere = isOwnProfile
