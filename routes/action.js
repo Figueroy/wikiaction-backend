@@ -24,6 +24,13 @@ router.get(
     checkAuthMiddleware.checkAuth,
     actionController.readAllActionsForProjectWithUserSignStatus
 );
+// PUBLIC et volontairement minimal : permet a un visiteur deconnecte d'ouvrir
+// un lien d'engagement partage (/engage/<actionId>). Ne renvoie rien pour un
+// projet non publie.
+router.get(
+    "/forEngage/:actionId",
+    actionController.readActionForEngage
+);
 router.delete(
     "/deleteAction",
     checkAuthMiddleware.checkAuth,

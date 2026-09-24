@@ -651,10 +651,55 @@ async function readAllActionsForProjectWithUserSignStatus(req, res) {
     }
 }
 
+// Resolution PUBLIQUE d'une action a partir de son SEUL identifiant.
+//
+// Pourquoi : le lien d'engagement partage est `/engage/<actionId>`. Ouvert a
+// froid (ou par une personne deconnectee), le client ne connait que cet id et
+// n'a aucun autre moyen de retrouver le projet — le seul point d'entree qui le
+// permettait exigeait un jeton, donc le lien etait mort pour un visiteur.
+//
+// ⛔ Ne renvoie QUE de quoi afficher la page, et UNIQUEMENT si le projet est
+// publie : c'est un point d'entree non authentifie, il ne doit rien laisser
+// filtrer d'un brouillon (ni seuil, ni contenu, ni brouillon de titre).
+async function readActionForEngage(req, res) {
+    try {
+        const { actionId } = req.params;
+        if (!actionId) {
+            return res.status(400).json({ message: "Missing actionId" });
+        }
+
+        const action = await models.Action.findOne({
+            where: { id: actionId },
+            attributes: ["id", "title", "projectId"],
+            include: [{
+                model: models.Project,
+                attributes: ["id", "title", "isPublished"],
+                required: true,
+                where: { isPublished: true },
+            }],
+        });
+
+        if (!action || !action.Project) {
+            return res.status(404).json({ message: "Action introuvable" });
+        }
+
+        return res.status(200).json({
+            message: "Action Found !",
+            actionId: action.id,
+            actionTitle: action.title,
+            projectId: action.projectId,
+            projectTitle: action.Project.title,
+        });
+    } catch (error) {
+        return res.status(500).json({ message: error.message });
+    }
+}
+
 module.exports = {
     createAction,
     readOneAction,
     updateAction,
     deleteAction,
     readAllActionsForProjectWithUserSignStatus,
+    readActionForEngage,
 };
