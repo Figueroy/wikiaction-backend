@@ -1,4 +1,5 @@
 const models = require("../models");
+const emailQueue = require("../helpers/emailQueue");
 const {
     sendActionSignConfirmationEmail,
     sendThresholdNotificationEmail,
@@ -148,26 +149,53 @@ async function signOrUnsignActions(req, res) {
                 peopleThreshold !==
                     "No, more people on this action wouldn't make the project more efficient"
             ) {
-                const signedUsers = await models.User.findAll({
-                    where: { id: uniqueUserIds },
+                // On MET EN FILE au lieu d'envoyer d'un coup (voir helpers/emailQueue.js) :
+                //  - Brevo gratuit plafonne a 300 courriels/jour ; un palier sur une action a
+                //    4 600 engages envoyait 4 600 courriels d'un coup ;
+                //  - anti-doublon : sans lui, chaque nouvelle signature d'une action encore
+                //    dans la bande renvoyait un courriel a tous les engages ;
+                //  - les adresses internes de test ne sont jamais sollicitees (rebonds).
+                const uas = await models.UserAction.findAll({
+                    where: { actionId },
+                    attributes: ["userId"],
                     raw: true,
                 });
+                const ids = [...new Set(uas.map((u) => u.userId))];
+                const signataires = ids.length
+                    ? await models.User.findAll({
+                        where: { id: ids },
+                        attributes: ["id", "email", "username", "language", "isBot"],
+                        raw: true,
+                    })
+                    : [];
 
-                await Promise.all(
-                    signedUsers.map((user) =>
-                        sendThresholdNotificationEmail(
-                            user.email,
-                            user.username,
-                            title,
-                            start,
+                let enFile = 0, ecartes = 0;
+                for (const u of signataires) {
+                    if (!emailQueue.isDeliverable(u)) { ecartes++; continue; }
+                    const { created } = await emailQueue.enqueue({
+                        toEmail: u.email,
+                        kind: "threshold",
+                        dedupeKey: emailQueue.dedupeKeyFor(u.email, "threshold", actionId, thresholdReached),
+                        payload: {
+                            username: u.username,
+                            actionName: title,
+                            start: start ? new Date(start).toISOString() : null,
                             thresholdReached,
                             peopleNeeded,
                             current,
-                            user.language,
-                            projectId
-                        )
-                    )
-                );
+                            language: u.language,
+                            projectId,
+                        },
+                    });
+                    if (created) enFile++;
+                }
+
+                // Petit envoi immediat (sans bloquer la reponse) pour que les premiers
+                // engages recoivent leur courriel sans attendre le passage du planificateur.
+                // Le reste est draine par POST /cronjob/flushEmails sous plafond quotidien.
+                if (enFile > 0) {
+                    emailQueue.flush({ batch: 5, spacingMs: 300 }).catch(() => {});
+                }
             }
         }
 

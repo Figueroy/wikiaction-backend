@@ -45,6 +45,17 @@ app.use((req, res, next) => {
     next();
 });
 
+// Sante : reponse volontairement minimale (aucune requete en base).
+// Sert au maintien en vie du service — Railway endort le backend apres ~5 min sans
+// trafic, et le premier visiteur suivant recoit une erreur 522 de Cloudflare.
+app.get("/health", (req, res) => {
+    res.status(200).json({
+        ok: true,
+        uptime: Math.round(process.uptime()),
+        moment: new Date().toISOString(),
+    });
+});
+
 // route mounts
 app.use("/user", userRoute);
 app.use("/project", projectRoute);

@@ -1,6 +1,7 @@
 require("dotenv").config();
 const models = require("../models");
 const { sendActionReminderEmail } = require("../helpers/emailService");
+const emailQueue = require("../helpers/emailQueue");
 const { Op } = require("sequelize");
 
 async function sendActionReminders(req, res) {
@@ -295,6 +296,31 @@ async function sendRemindersToAllUsersSignedtothisAction(action) {
     }
 }
 
+async function flushEmails(req, res) {
+    try {
+        // Meme protection que sendActionReminders : en-tete "Pass <CRON_SECRET>".
+        const incomingPwd = req.headers.authorization?.split(" ")[1];
+        const expectedPwd = process.env.CRON_SECRET;
+        if (!expectedPwd || !incomingPwd || incomingPwd !== expectedPwd) {
+            return res.status(401).json({ message: "Unauthorized: incorrect cron pass provided" });
+        }
+
+        const dryRun = req.query.dry === "1";
+        const batch = req.query.batch ? parseInt(req.query.batch, 10) : undefined;
+
+        const resultat = await emailQueue.flush({ dryRun, batch });
+        return res.status(200).json({
+            message: dryRun ? "Simulation (aucun courriel envoye)" : "Lot traite",
+            ...resultat,
+            reglages: emailQueue.REGLAGES,
+        });
+    } catch (error) {
+        console.error("Error in flushEmails:", error);
+        return res.status(500).json({ message: error.message });
+    }
+}
+
 module.exports = {
     sendActionReminders,
+    flushEmails,
 };
