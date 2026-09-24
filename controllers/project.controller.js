@@ -7,13 +7,15 @@ const {
     sendDeletionEmail,
     detectProjectLanguage,
 } = require("../helpers/emailService");
-const { computeActionsProgress, getActionsProgress } = require("../utils/projectThreshold");
+const { computeActionsProgress, getActionsProgress, aggregateRows } = require("../utils/projectThreshold");
 
 const validateEmail = (email) => /^[\s@]+@[\s@]+\.[\s@]+$/.test(email);
 
 async function createProject(req, res) {
     try {
         const { title, description, solution, mobilization, start, end, scope, collection, location, labels, parentProjectId, solutionPercent, translations } = req.body;
+        // Mode d'agregation du seuil : 'toutes' = chaque action a son propre seuil (marche a deux cotes)
+        const thresholdAggregation = req.body.thresholdAggregation === 'toutes' ? 'toutes' : 'somme';
         const { user: userDataToken } = req;
         const user = await models.User.findOne({ where: { email: userDataToken.email } });
         if (!user || !user.id || !user.username || !user.email || !user.language)
@@ -33,7 +35,7 @@ async function createProject(req, res) {
             return res.status(400).json({ message: "This exact project already exists" });
         const project = await models.Project.create({
             id: uuidv4(), title, email: user.email, description, solution, mobilization,
-            start, end, isLaunched: false, userId: user.id, scope: scope || 'local', collection: collection || null, location: location || null, labels: labels || [], parentProjectId: parentProjectId || null, solutionPercent: solutionPercent || null, translations: req.body.translations || {}
+            start, end, isLaunched: false, userId: user.id, scope: scope || 'local', collection: collection || null, location: location || null, labels: labels || [], parentProjectId: parentProjectId || null, solutionPercent: solutionPercent || null, translations: req.body.translations || {}, thresholdAggregation
         });
         
         // Create actions if provided
@@ -217,7 +219,7 @@ async function updateProject(req, res) {
         if (!project) return res.status(404).json({ message: "Project not found" });
         if (project.userId !== userData.id)
             return res.status(403).json({ message: "Unauthorized: you are not the owner of this project" });
-        await project.update({ title, description, solution, mobilization, start: start || null, end: end || null, scope, collection, location, labels, parentProjectId, solutionPercent, translations: translations || project.translations || {} });
+        await project.update({ title, description, solution, mobilization, start: start || null, end: end || null, scope, collection, location, labels, parentProjectId, solutionPercent, translations: translations || project.translations || {}, thresholdAggregation: (req.body.thresholdAggregation === 'toutes' || req.body.thresholdAggregation === 'somme') ? req.body.thresholdAggregation : (project.thresholdAggregation || 'somme') });
 
         // If actions are provided, preserve existing ones (by ID), create new ones, delete removed ones
         const actions = req.body.actions;
@@ -672,11 +674,11 @@ async function getBubbleData(req, res) {
         const S = models.sequelize;
         const projects = await models.Project.findAll({
             where: { isPublished: true },
-            attributes: ["id", "title", "translations", "scope", "isLaunched", "collection", "createdAt"],
+            attributes: ["id", "title", "translations", "scope", "isLaunched", "collection", "createdAt", "thresholdAggregation"],
         });
 
         const actions = await models.Action.findAll({
-            attributes: ["id", "projectId", "peopleNeeded", "engagementUnit"],
+            attributes: ["id", "projectId", "title", "peopleNeeded", "engagementUnit", "actB4Threshold"],
             raw: true,
         });
 
@@ -703,14 +705,31 @@ async function getBubbleData(req, res) {
         for (const a of actions) {
             const c = counts.get(a.id) || { cnt: 0, qty: 0 };
             const signers = a.engagementUnit ? c.qty : c.cnt;
-            const cur = byProject.get(a.projectId) || { signers: 0, needed: 0 };
+            const cur = byProject.get(a.projectId) || { signers: 0, needed: 0, rows: [] };
             cur.signers += signers;
             cur.needed += (a.peopleNeeded || 1);
+            cur.rows.push({
+                id: a.id,
+                title: a.title,
+                needed: a.peopleNeeded || 0,
+                engaged: signers,
+                blocking: a.actB4Threshold === "1" || a.actB4Threshold === "active",
+            });
             byProject.set(a.projectId, cur);
         }
 
         const out = projects.map((p) => {
-            const agg = byProject.get(p.id) || { signers: 0, needed: 0 };
+            const agg = byProject.get(p.id) || { signers: 0, needed: 0, rows: [] };
+            // Mode 'toutes' : le chiffre montre le COTE BLOQUANT (ex. 0/600 voyageurs)
+            // et non la somme — sinon l'etiquette contredirait la couleur de la bulle.
+            const mode = p.thresholdAggregation === "toutes" ? "toutes" : "somme";
+            const aggregation = mode === "toutes" ? aggregateRows(agg.rows, "toutes") : null;
+            const shownSigners = aggregation && aggregation.bottleneck
+                ? aggregation.bottleneck.engaged
+                : agg.signers;
+            const shownNeeded = aggregation && aggregation.bottleneck
+                ? aggregation.bottleneck.needed
+                : agg.needed;
             // translations complet pese ~2,2 Ko par projet : on ne garde que les titres
             let titles = null;
             if (p.translations && typeof p.translations === "object") {
@@ -728,8 +747,11 @@ async function getBubbleData(req, res) {
                 isLaunched: p.isLaunched,
                 collection: p.collection,
                 createdAt: p.createdAt,
-                signers: agg.signers,
-                needed: agg.needed,
+                signers: shownSigners,
+                needed: shownNeeded,
+                thresholdAggregation: mode,
+                progress: aggregation ? aggregation.progress : undefined,
+                sides: aggregation && aggregation.sides.length ? aggregation.sides : undefined,
             };
         });
 
@@ -755,7 +777,7 @@ async function getListData(req, res) {
             where: { isPublished: true },
             order: [["createdAt", "DESC"]],
             attributes: ["id", "title", "description", "translations", "scope", "location", "labels",
-                         "isLaunched", "collection", "solutionPercent", "createdAt"],
+                         "isLaunched", "collection", "solutionPercent", "createdAt", "thresholdAggregation"],
             include: [
                 {
                     model: models.Project,
@@ -773,7 +795,7 @@ async function getListData(req, res) {
         });
 
         const actions = await models.Action.findAll({
-            attributes: ["id", "projectId", "peopleNeeded", "engagementUnit", "isPaid"],
+            attributes: ["id", "projectId", "title", "peopleNeeded", "engagementUnit", "isPaid", "actB4Threshold"],
             raw: true,
         });
 
@@ -800,11 +822,19 @@ async function getListData(req, res) {
         const byProject = new Map();
         for (const a of actions) {
             const c = counts.get(a.id) || { cnt: 0, qty: 0, w: 0 };
-            const cur = byProject.get(a.projectId) || { signers: 0, needed: 0, weighted: 0, hasPaid: false };
-            cur.signers += a.engagementUnit ? c.qty : c.cnt;
+            const cur = byProject.get(a.projectId) || { signers: 0, needed: 0, weighted: 0, hasPaid: false, rows: [] };
+            const actionSigners = a.engagementUnit ? c.qty : c.cnt;
+            cur.signers += actionSigners;
             cur.needed += (a.peopleNeeded || 0);
             cur.weighted += c.w;
             if (a.isPaid) cur.hasPaid = true;
+            cur.rows.push({
+                id: a.id,
+                title: a.title,
+                needed: a.peopleNeeded || 0,
+                engaged: actionSigners,
+                blocking: a.actB4Threshold === "1" || a.actB4Threshold === "active",
+            });
             byProject.set(a.projectId, cur);
         }
 
@@ -826,7 +856,13 @@ async function getListData(req, res) {
 
         const out = projects.map((p) => {
             const j = p.toJSON();
-            const agg = byProject.get(j.id) || { signers: 0, needed: 0, weighted: 0, hasPaid: false };
+            const agg = byProject.get(j.id) || { signers: 0, needed: 0, weighted: 0, hasPaid: false, rows: [] };
+            // Mode 'toutes' (marche a deux cotes) : le chiffre affiche est celui du COTE
+            // BLOQUANT, et le % suit `progress` (min des ratios) — jamais la somme.
+            const mode = j.thresholdAggregation === "toutes" ? "toutes" : "somme";
+            const aggregation = mode === "toutes" ? aggregateRows(agg.rows, "toutes") : null;
+            const shownSigners = aggregation && aggregation.bottleneck ? aggregation.bottleneck.engaged : agg.signers;
+            const shownNeeded = aggregation && aggregation.bottleneck ? aggregation.bottleneck.needed : agg.needed;
             const v = voteMap.get(j.id) || { score: 0, cnt: 0 };
             let tr = null;
             if (j.translations && typeof j.translations === "object") {
@@ -853,8 +889,11 @@ async function getListData(req, res) {
                 collection: j.collection,
                 solutionPercent: j.solutionPercent,
                 createdAt: j.createdAt,
-                signers: agg.signers,
-                needed: agg.needed,
+                signers: shownSigners,
+                needed: shownNeeded,
+                thresholdAggregation: mode,
+                progress: aggregation ? aggregation.progress : undefined,
+                sides: aggregation && aggregation.sides.length ? aggregation.sides : undefined,
                 weighted: agg.weighted,
                 hasPaid: !!agg.hasPaid,
                 voteScore: v.score,

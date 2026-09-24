@@ -181,4 +181,70 @@ async function getActionsProgress(projectId) {
     return computeActionsProgress(project.Actions);
 }
 
-module.exports = { calculateProjectThreshold, getProjectProgress, getChildContribution, computeActionsProgress, getActionsProgress };
+/**
+ * Agregation du seuil d'un projet selon `Projects.thresholdAggregation`.
+ *
+ *  'somme'  : SUM(engages) / SUM(seuils) — comportement historique. 300 hotes + 0
+ *             voyageur affiche 100 % : le surplus d'un cote compense le vide de l'autre.
+ *  'toutes' : min des ratios des actions **qui attendent le seuil** (actB4Threshold
+ *             different de '1'), chaque ratio plafonne a 1. Repond au marche a deux
+ *             cotes (hotes ET voyageurs, conducteurs ET passagers, offre ET demande) :
+ *             300 hotes + 0 voyageur => 0 %. Un cote ne compense jamais l'autre.
+ *
+ * Les actions preparatoires ('Avant le seuil' = actB4Threshold '1'/'active') sont
+ * exclues du calcul : elles ne dependent pas du seuil. Si un projet n'a que des
+ * actions preparatoires, on retombe sur toutes les actions a seuil.
+ *
+ * @param {Array} rows - {id, title, needed, engaged, blocking} (cf. computeActionsProgress)
+ * @param {string} mode - 'somme' | 'toutes' ('k_sur_n' non implemente => 'somme')
+ * @returns {{mode, needed, engaged, progress, sides, bottleneck}}
+ */
+function aggregateRows(rows, mode) {
+    const withThreshold = (rows || []).filter((r) => r.needed > 0);
+    const chosen = mode === 'toutes' ? 'toutes' : 'somme';
+
+    if (chosen === 'somme') {
+        const needed = withThreshold.reduce((s, r) => s + r.needed, 0);
+        const engaged = withThreshold.reduce((s, r) => s + r.engaged, 0);
+        return {
+            mode: 'somme',
+            needed,
+            engaged,
+            progress: needed > 0 ? Math.min(1, engaged / needed) : 0,
+            sides: [],
+            bottleneck: null,
+        };
+    }
+
+    let concerned = withThreshold.filter((r) => !r.blocking);
+    if (concerned.length === 0) concerned = withThreshold;
+
+    const sides = concerned.map((r) => ({
+        id: r.id,
+        title: r.title,
+        needed: r.needed,
+        engaged: r.engaged,
+        ratio: Math.min(1, r.engaged / r.needed),
+    }));
+
+    let bottleneck = null;
+    for (const s of sides) {
+        if (bottleneck === null || s.ratio < bottleneck.ratio) bottleneck = s;
+    }
+
+    return {
+        mode: 'toutes',
+        needed: concerned.reduce((s, r) => s + r.needed, 0),
+        engaged: concerned.reduce((s, r) => s + r.engaged, 0),
+        progress: sides.length ? bottleneck.ratio : 0,
+        sides,
+        bottleneck,
+    };
+}
+
+/** Variante pour des actions Sequelize (avec UserActions). */
+function aggregateProjectProgress(actions, mode) {
+    return aggregateRows(computeActionsProgress(actions).actions, mode);
+}
+
+module.exports = { calculateProjectThreshold, getProjectProgress, getChildContribution, computeActionsProgress, getActionsProgress, aggregateRows, aggregateProjectProgress };

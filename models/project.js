@@ -100,6 +100,16 @@ module.exports = (sequelize, DataTypes) => {
                 type: DataTypes.JSONB,
                 defaultValue: {},
             },
+            // Mode d'agregation du seuil du projet :
+            //  'somme'  = SUM(engages) / SUM(seuils)  — comportement historique
+            //  'toutes' = min des ratios des actions qui attendent le seuil, chacun plafonne a 1
+            //             (marche a deux cotes : 300 hotes + 0 voyageur = 0 %, pas 100 %)
+            //  'k_sur_n' = reserve (k sous-projets lances) — non implemente, retombe sur 'somme'
+            thresholdAggregation: {
+                type: DataTypes.STRING(20),
+                allowNull: false,
+                defaultValue: 'somme',
+            },
         },
         {
             sequelize,
