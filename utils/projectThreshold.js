@@ -56,11 +56,12 @@ async function calculateProjectThreshold(projectId, visited = new Set()) {
  * @param {Set} visited - Set des IDs visités (détection circularité)
  * @returns {{ threshold: number, engaged: number, percentage: number }}
  */
-async function getProjectProgress(projectId, visited = new Set()) {
+async function getProjectProgress(projectId, visited = new Set(), options) {
     if (visited.has(projectId)) {
         throw new Error('Circular reference detected in project hierarchy');
     }
     visited.add(projectId);
+    const demo = Boolean(options && options.demo);
 
     const project = await models.Project.findByPk(projectId, {
         include: [{
@@ -68,9 +69,9 @@ async function getProjectProgress(projectId, visited = new Set()) {
             include: [{
                 model: models.UserAction,
                 attributes: ['userId', 'actionId', 'quantity'],
-                // emailVerified sert a ecarter les engagements non verifies
-                // (cf. engagementCompte).
-                include: [{ model: models.User, attributes: ['emailVerified'] }],
+                // emailVerified sert a ecarter les engagements non verifies,
+                // `simule` a ecarter les comptes du jeu de donnees (cf. engagementCompte).
+                include: [{ model: models.User, attributes: ['emailVerified', 'simule'] }],
             }]
         }]
     });
@@ -83,7 +84,7 @@ async function getProjectProgress(projectId, visited = new Set()) {
     if (project.Actions) {
         directThreshold = project.Actions.reduce((sum, a) => sum + (a.peopleNeeded || 0), 0);
         directEngaged = project.Actions.reduce((sum, a) => {
-            const uas = (a.UserActions || []).filter(engagementCompte);
+            const uas = (a.UserActions || []).filter((ua) => engagementCompte(ua, demo));
             if (uas.length === 0) return sum;
             if (a.engagementUnit) {
                 return sum + uas.reduce((s, ua) => s + (ua.quantity || 1), 0);
@@ -101,7 +102,7 @@ async function getProjectProgress(projectId, visited = new Set()) {
     let subThreshold = 0;
     let subEngaged = 0;
     for (const sp of subProjects) {
-        const subProgress = await getProjectProgress(sp.id, new Set(visited));
+        const subProgress = await getProjectProgress(sp.id, new Set(visited), options);
         subThreshold += subProgress.threshold;
         subEngaged += subProgress.engaged;
     }
@@ -167,14 +168,25 @@ async function getChildContribution(childProjectId, parentProjectId) {
  */
 const EXIGER_VERIFICATION_POUR_COMPTER = true;
 
-function engagementCompte(ua) {
+function engagementCompte(ua, demo) {
     if (!EXIGER_VERIFICATION_POUR_COMPTER) return true;
-    return !(ua && ua.User && ua.User.emailVerified === false);
+    if (!ua || !ua.User) return true;
+    if (ua.User.emailVerified === false) return false;
+    // ⛔ Comptes SIMULES (jeu de donnees) : exclus des compteurs PUBLICS.
+    // Leurs engagements restent en base ; `demo` (preproduction ou page de
+    // pilotage) les reaffiche. Voir helpers/demoMode.js.
+    // Defaut sur : un `include` qui oublie la colonne ne doit pas faire
+    // s'effondrer les seuils, mais il ne doit pas non plus gonfler l'affichage
+    // public — les deux agregations SQL (bubbleData, listData) filtrent `simule`
+    // independamment, et les tests verifient les chiffres en ligne.
+    if (!demo && ua.User.simule === true) return false;
+    return true;
 }
 
-function computeActionsProgress(actions) {
+function computeActionsProgress(actions, options) {
+    const demo = Boolean(options && options.demo);
     const rows = (actions || []).map((a) => {
-        const uas = (a.UserActions || []).filter(engagementCompte);
+        const uas = (a.UserActions || []).filter((ua) => engagementCompte(ua, demo));
         const engaged = uas.reduce((s, ua) => s + (a.engagementUnit ? (ua.quantity || 1) : 1), 0);
         const needed = a.peopleNeeded || 0;
         // 'active' est une valeur historique des scripts de retrofit = '1' (immediat)
@@ -207,15 +219,21 @@ function computeActionsProgress(actions) {
     };
 }
 
-async function getActionsProgress(projectId) {
+async function getActionsProgress(projectId, options) {
     const project = await models.Project.findByPk(projectId, {
         include: [{
             model: models.Action,
-            include: [{ model: models.UserAction, attributes: ['quantity'] }]
+            include: [{
+                model: models.UserAction,
+                attributes: ['quantity'],
+                // Meme regle que partout : on a besoin de `simule`/`emailVerified`
+                // pour ecarter les engagements non comptables.
+                include: [{ model: models.User, attributes: ['emailVerified', 'simule'] }],
+            }]
         }]
     });
     if (!project) throw new Error('Project not found: ' + projectId);
-    return computeActionsProgress(project.Actions);
+    return computeActionsProgress(project.Actions, options);
 }
 
 /**
@@ -280,8 +298,8 @@ function aggregateRows(rows, mode) {
 }
 
 /** Variante pour des actions Sequelize (avec UserActions). */
-function aggregateProjectProgress(actions, mode) {
-    return aggregateRows(computeActionsProgress(actions).actions, mode);
+function aggregateProjectProgress(actions, mode, options) {
+    return aggregateRows(computeActionsProgress(actions, options).actions, mode);
 }
 
 module.exports = { calculateProjectThreshold, getProjectProgress, getChildContribution, computeActionsProgress, getActionsProgress, aggregateRows, aggregateProjectProgress };

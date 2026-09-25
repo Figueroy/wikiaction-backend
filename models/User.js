@@ -43,6 +43,15 @@ module.exports = (sequelize, DataTypes) => {
                 allowNull: false,
                 defaultValue: false
             },
+            // Compte du jeu de donnees (« simule ») : ses engagements restent en base
+            // mais ne comptent plus dans les compteurs PUBLICS (cf. engagementCompte
+            // dans utils/projectThreshold.js et helpers/demoMode.js). Le mode demo les
+            // reaffiche. Marque explicitement plutot que deduit du domaine.
+            simule: {
+                type: DataTypes.BOOLEAN,
+                allowNull: false,
+                defaultValue: false,
+            },
             // Verification de l'adresse courriel. `emailVerified` est le seul
             // champ qui fait foi ; les jetons servent a la prouver.
             emailVerified: {

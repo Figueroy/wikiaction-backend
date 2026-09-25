@@ -11,6 +11,9 @@ const { computeActionsProgress, getActionsProgress, aggregateRows, aggregateProj
 // « Cherche un porteur » : un projet publie cree par le compte de semence n'a pas
 // de porteur tant qu'un membre ne l'a pas repris (helpers/carrier.js).
 const { idsComptesSemence, estCompteSemenceId, chercheUnPorteur } = require("../helpers/carrier");
+// Mode demo : reaffiche les engagements des comptes simules (preproduction ou
+// page de pilotage). Par defaut, les compteurs publics ne comptent que le reel.
+const { modeDemo } = require("../helpers/demoMode");
 
 const validateEmail = (email) => /^[\s@]+@[\s@]+\.[\s@]+$/.test(email);
 
@@ -102,7 +105,7 @@ async function readAllProjects(req, res) {
                 model: models.Action,
                 separate: true,
                 attributes: ["id", "peopleNeeded", "actionLocation", "actionAddress", "tags", "isPaid", "payDescription", "translations", "skills"],
-                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified"] }] }]
+                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified", "simule"] }] }]
             }, {
                 model: models.Project,
                 as: "SubProjects",
@@ -169,7 +172,7 @@ async function readOneProjectById(req, res) {
             include: [{
                 model: models.Action,
                 separate: true,
-                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified"] }] }]
+                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified", "simule"] }] }]
             }, {
                 model: models.User,
                 attributes: ["username", "isBot"]
@@ -208,10 +211,11 @@ async function readOneProjectById(req, res) {
         }
         // Progression action par action : sert au frontend pour afficher
         // "n/N actions declenchees" (un projet ne se lance que si toutes le sont).
-        const actionsProgress = computeActionsProgress(project.Actions);
+        const demo = modeDemo(req);
+        const actionsProgress = computeActionsProgress(project.Actions, { demo });
         // Progression agregee (mode 'somme' ou 'toutes') : le frontend affiche cette valeur
         // au lieu de la recalculer. `sides` n'est rempli qu'en mode 'toutes'.
-        const aggregation = aggregateProjectProgress(project.Actions, project.thresholdAggregation);
+        const aggregation = aggregateProjectProgress(project.Actions, project.thresholdAggregation, { demo });
         // « Cherche un porteur » : projet publie cree par le compte de semence et que
         // personne n'a encore repris (voir helpers/carrier.js). On renvoie un BOOLEEN —
         // jamais l'adresse du proprietaire, qui n'a rien a faire dans une reponse publique.
@@ -363,7 +367,7 @@ async function toggleLaunchProject(req, res) {
         // encore a 0 : dans ce cas le projet est incomplet, il ne doit pas demarrer.
         // Depassement de capacite => projet bis / antenne, pas un seuil gonfle.
         if (isLaunched === true && project.isLaunched !== true) {
-            const progress = await getActionsProgress(id);
+            const progress = await getActionsProgress(id, { demo: modeDemo(req) });
             if (!progress.allMet) {
                 return res.status(409).json({
                     message: "Les conditions de démarrage ne sont pas toutes atteintes : chaque action marquée « avant le seuil » doit avoir atteint son seuil.",
@@ -387,7 +391,7 @@ async function toggleLaunchProject(req, res) {
                         }],
                     }],
                 });
-                const agg = aggregateProjectProgress(projectWithActions.Actions, 'toutes');
+                const agg = aggregateProjectProgress(projectWithActions.Actions, 'toutes', { demo: modeDemo(req) });
                 if (agg.progress < 1) {
                     return res.status(409).json({
                         message: "Lancement refusé en mode « chaque côté à son seuil » : un côté n'a pas atteint son seuil.",
@@ -412,7 +416,7 @@ async function readProjectsByUserId(req, res) {
             where: { userId: userData.id },
             include: [
                 { model: models.User, attributes: ["username", "isBot"] },
-                { model: models.Action, separate: true, include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified"] }] }] }
+                { model: models.Action, separate: true, include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified", "simule"] }] }] }
             ]
         });
         return res.status(200).json({
@@ -422,7 +426,7 @@ async function readProjectsByUserId(req, res) {
             projects: projects.map(p => {
                 const j = p.toJSON();
                 const mode = j.thresholdAggregation === 'toutes' ? 'toutes' : 'somme';
-                const agg = aggregateProjectProgress(j.Actions, mode);
+                const agg = aggregateProjectProgress(j.Actions, mode, { demo: modeDemo(req) });
                 j.thresholdAggregation = mode;
                 j.progress = agg.progress;
                 if (agg.sides.length) j.sides = agg.sides;
@@ -725,6 +729,7 @@ function _saveGeocodeCache() {
 
 async function getMapMarkers(req, res) {
     try {
+        const demo = modeDemo(req);
         const projects = await models.Project.findAll({
             where: { isPublished: true },
             attributes: ["id", "title", "description", "scope", "location", "labels", "isLaunched", "collection"],
@@ -812,6 +817,7 @@ async function getBubbleData(req, res) {
         // cette colonne, un parent sans action sortait a `needed: 0` -> la bulle
         // affichait « 0 / 0 » et un ratio arbitraire. Le frontend agrege la branche
         // (getRollupThreshold, meme regle que la liste des projets).
+        const demo = modeDemo(req);
         const projects = await models.Project.findAll({
             where: { isPublished: true },
             attributes: ["id", "title", "translations", "scope", "isLaunched", "collection", "createdAt", "thresholdAggregation", "parentProjectId"],
@@ -839,7 +845,7 @@ async function getBubbleData(req, res) {
                 model: models.User,
                 attributes: [],
                 required: true,
-                where: { emailVerified: true },
+                where: { emailVerified: true, ...(demo ? {} : { simule: false }) },
             }],
             group: ["actionId"],
             raw: true,
@@ -926,6 +932,7 @@ async function getListData(req, res) {
         const S = models.sequelize;
         const userId = req.query.userId ? parseInt(req.query.userId) : null;
 
+        const demo = modeDemo(req);
         const projects = await models.Project.findAll({
             where: { isPublished: true },
             order: [["createdAt", "DESC"]],
@@ -964,7 +971,7 @@ async function getListData(req, res) {
                 [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("User.credibilityScore"), 0), 1)), "wsum"],
             ],
             // ⛔ INNER JOIN : voir bubbleData ci-dessus.
-            include: [{ model: models.User, attributes: [], required: true, where: { emailVerified: true } }],
+            include: [{ model: models.User, attributes: [], required: true, where: { emailVerified: true, ...(demo ? {} : { simule: false }) } }],
             group: [S.col("UserAction.actionId")],
             raw: true,
         });
