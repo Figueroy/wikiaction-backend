@@ -8,6 +8,9 @@ const {
     detectProjectLanguage,
 } = require("../helpers/emailService");
 const { computeActionsProgress, getActionsProgress, aggregateRows, aggregateProjectProgress } = require("../utils/projectThreshold");
+// « Cherche un porteur » : un projet publie cree par le compte de semence n'a pas
+// de porteur tant qu'un membre ne l'a pas repris (helpers/carrier.js).
+const { idsComptesSemence, estCompteSemenceId, chercheUnPorteur } = require("../helpers/carrier");
 
 const validateEmail = (email) => /^[\s@]+@[\s@]+\.[\s@]+$/.test(email);
 
@@ -209,7 +212,16 @@ async function readOneProjectById(req, res) {
         // Progression agregee (mode 'somme' ou 'toutes') : le frontend affiche cette valeur
         // au lieu de la recalculer. `sides` n'est rempli qu'en mode 'toutes'.
         const aggregation = aggregateProjectProgress(project.Actions, project.thresholdAggregation);
-        return res.status(200).json({ message: "Project Found !", project, actionsProgress, aggregation });
+        // « Cherche un porteur » : projet publie cree par le compte de semence et que
+        // personne n'a encore repris (voir helpers/carrier.js). On renvoie un BOOLEEN —
+        // jamais l'adresse du proprietaire, qui n'a rien a faire dans une reponse publique.
+        const seekingCarrier = await chercheUnPorteur(project);
+        return res.status(200).json({
+            message: "Project Found !",
+            project: { ...project.toJSON(), seekingCarrier },
+            actionsProgress,
+            aggregation,
+        });
     } catch (error) { return res.status(500).json({ message: error.message }); }
 }
 
@@ -458,6 +470,65 @@ async function delegateProject(req, res) {
     } catch (error) { return res.status(500).json({ message: error.message }); }
 }
 
+
+// ─── Reprendre un projet sans porteur ────────────────────────────────────────
+// Le projet passe au membre qui clique : il en devient PROPRIETAIRE (il pourra le
+// modifier, le depublier, le supprimer). Decision d'Andre (25 sept 2026).
+//
+// Conditions strictes, pour que personne ne puisse s'approprier le projet d'un
+// membre reel :
+//   - projet publie ;
+//   - proprietaire actuel = COMPTE DE SEMENCE (catalogue de depart) ;
+//   - aucune delegation en cours ;
+//   - repreneur connecte, adresse confirmee, non bot, et pas un compte de semence.
+async function claimProject(req, res) {
+    try {
+        const { id } = req.params;
+        const { user: userData } = req;
+        const project = await models.Project.findOne({ where: { id } });
+        if (!project) return res.status(404).json({ message: "Project not found" });
+        if (!project.isPublished) {
+            return res.status(403).json({ message: "Ce projet n'est pas publie." });
+        }
+
+        const ids = await idsComptesSemence();
+        if (estCompteSemenceId(userData.id, ids)) {
+            return res.status(403).json({
+                message: "Ce projet fait deja partie du catalogue : cree ton propre projet au lieu de reprendre celui-ci.",
+            });
+        }
+        if (project.delegatedTo || !estCompteSemenceId(project.userId, ids)) {
+            return res.status(409).json({ message: "Ce projet a deja un porteur." });
+        }
+
+        const repreneur = await models.User.findByPk(userData.id, {
+            attributes: ["id", "email", "isBot", "emailVerified"],
+        });
+        if (!repreneur) return res.status(401).json({ message: "Invalid or expired token" });
+        if (repreneur.isBot) {
+            return res.status(403).json({ message: "Un compte automatise ne peut pas reprendre un projet." });
+        }
+        // On ne confie un projet qu'a une adresse confirmee : un porteur injoignable
+        // ne peut ni repondre aux engages ni recevoir les courriels du projet.
+        if (!repreneur.emailVerified) {
+            return res.status(403).json({ message: "Confirmez votre adresse courriel avant de reprendre un projet." });
+        }
+
+        await project.update({
+            userId: repreneur.id,
+            email: repreneur.email,
+            delegatedTo: null,
+            delegatedAt: null,
+        });
+        console.log(`[PROJET] reprise : ${repreneur.email} devient porteur de ${project.id} (${project.title})`);
+        return res.status(200).json({
+            message: "Projet repris",
+            project: { id: project.id, userId: project.userId, title: project.title, seekingCarrier: false },
+        });
+    } catch (error) {
+        return res.status(500).json({ message: error.message });
+    }
+}
 
 async function togglePublished(req, res) {
     try {
@@ -937,6 +1008,10 @@ async function getListData(req, res) {
             for (const v of uv) userVotes.set(v.projectId, v.value);
         }
 
+        // « Cherche un porteur » (helpers/carrier.js) : on resout les comptes de
+        // semence UNE fois pour toute la liste, puis on compare des identifiants.
+        const idsSemence = await idsComptesSemence();
+
         const out = projects.map((p) => {
             const j = p.toJSON();
             const agg = byProject.get(j.id) || { signers: 0, needed: 0, weighted: 0, hasPaid: false, rows: [] };
@@ -982,6 +1057,8 @@ async function getListData(req, res) {
                 voteScore: v.score,
                 voteCount: v.cnt,
                 userVote: userVotes.get(j.id) || 0,
+                // Statut visible sur les cartes : ce projet n'a pas encore de porteur.
+                seekingCarrier: !j.delegatedTo && estCompteSemenceId(j.userId, idsSemence),
                 ParentProject: j.ParentProject || null,
                 SubProjects: (j.SubProjects || []).map((sp) => ({
                     id: sp.id,
@@ -1279,5 +1356,6 @@ module.exports = {
     getMapMarkers,
     getBubbleData,
     getListData,
+    claimProject,
     voteProject,
 };

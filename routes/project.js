@@ -47,6 +47,8 @@ router.get("/signerMap/:id", projectController.getSignerMap);
 router.get("/mapMarkers", projectController.getMapMarkers);
 router.get("/bubbleData", projectController.getBubbleData);
 router.get("/listData", projectController.getListData);
+// Reprendre un projet sans porteur (transfert complet au membre connecte).
+router.post("/claim/:id", checkAuthMiddleware.checkAuth, projectController.claimProject);
 router.post("/vote", checkAuthMiddleware.checkAuth, projectController.voteProject);
 
 router.post(
