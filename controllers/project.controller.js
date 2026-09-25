@@ -930,7 +930,11 @@ async function getListData(req, res) {
             where: { isPublished: true },
             order: [["createdAt", "DESC"]],
             attributes: ["id", "title", "description", "translations", "scope", "location", "labels",
-                         "isLaunched", "collection", "solutionPercent", "createdAt", "thresholdAggregation"],
+                         "isLaunched", "collection", "solutionPercent", "createdAt", "thresholdAggregation",
+                         // userId est indispensable au statut « cherche un porteur » : sans lui,
+                         // la comparaison avec les comptes de semence portait sur `undefined`
+                         // et TOUS les projets ressortaient comme ayant un porteur.
+                         "userId"],
             include: [
                 {
                     model: models.Project,
