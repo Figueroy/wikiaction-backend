@@ -57,6 +57,28 @@ function livrableFourni(ua) {
     return Boolean(ua && ua.livrable && String(ua.livrable).trim());
 }
 
+/**
+ * Nombre RETENU pour une action, selon sa politique et les compteurs deja
+ * separes par type (voir les agregations SQL de bubbleData et listData).
+ * ⛔ Cette fonction vivait dans `getBubbleData` mais etait appelee depuis
+ * `getListData` : hors de portee, elle levait `compteSelonPolitique is not
+ * defined` et l'API repondait 500 — ce qui vidait aussi le sitemap (le
+ * generateur lit /project/listData et retombait sur « 0 projet »).
+ * Une seule definition, ici, partagee et testable.
+ *
+ * @param {{humains:number, qtyHumains:number, agentsAvec:number, qtyAgentsAvec:number}} c
+ * @param {{agentPolicy?:string, engagementUnit?:string|null}} action
+ */
+function compteSelonPolitique(c, action) {
+    const unite = Boolean(action && action.engagementUnit);
+    const politique = (action && action.agentPolicy) || "humains_seulement";
+    if (politique === "agents_seulement") return unite ? c.qtyAgentsAvec : c.agentsAvec;
+    if (politique === "agents_acceptes") {
+        return unite ? c.qtyHumains + c.qtyAgentsAvec : c.humains + c.agentsAvec;
+    }
+    return unite ? c.qtyHumains : c.humains;
+}
+
 module.exports = {
     POLITIQUES,
     MOTIFS_HUMAINS,
@@ -65,4 +87,5 @@ module.exports = {
     agentAutorise,
     humainAutorise,
     livrableFourni,
+    compteSelonPolitique,
 };

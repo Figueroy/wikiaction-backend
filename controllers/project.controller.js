@@ -14,7 +14,7 @@ const { idsComptesSemence, estCompteSemenceId, chercheUnPorteur } = require("../
 // Mode demo : reaffiche les engagements des comptes simules (preproduction ou
 // page de pilotage). Par defaut, les compteurs publics ne comptent que le reel.
 const { modeDemo, inclureSimules } = require("../helpers/demoMode");
-const { agentAutorise, livrableFourni, politiqueValide, politiqueParDefaut } = require("../helpers/agents");
+const { agentAutorise, livrableFourni, politiqueValide, politiqueParDefaut, compteSelonPolitique } = require("../helpers/agents");
 
 const validateEmail = (email) => /^[\s@]+@[\s@]+\.[\s@]+$/.test(email);
 
@@ -905,17 +905,6 @@ async function getBubbleData(req, res) {
             }
             counts.set(r.actionId, cur);
         }
-        // Nombre retenu pour une action selon sa politique (helpers/agents.js).
-        const compteSelonPolitique = (c, action) => {
-            const unite = Boolean(action && action.engagementUnit);
-            const politique = (action && action.agentPolicy) || "humains_seulement";
-            if (politique === "agents_seulement") return unite ? c.qtyAgentsAvec : c.agentsAvec;
-            if (politique === "agents_acceptes") {
-                return unite ? c.qtyHumains + c.qtyAgentsAvec : c.humains + c.agentsAvec;
-            }
-            return unite ? c.qtyHumains : c.humains;
-        };
-
         const byProject = new Map();
         for (const a of actions) {
             const c = counts.get(a.id) || { humains: 0, qtyHumains: 0, agentsAvec: 0, qtyAgentsAvec: 0, agentsSans: 0 };

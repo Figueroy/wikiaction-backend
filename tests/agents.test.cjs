@@ -13,7 +13,7 @@
  *     signatures, votes, presences physiques et precommandes.
  */
 const { computeActionsProgress } = require("../utils/projectThreshold");
-const { politiqueParDefaut, politiqueValide, agentAutorise } = require("../helpers/agents");
+const { politiqueParDefaut, politiqueValide, agentAutorise, compteSelonPolitique } = require("../helpers/agents");
 
 let echecs = 0, n = 0;
 function verifie(cond, libelle, detail) {
@@ -95,6 +95,26 @@ console.log("\n5. Valeurs acceptees et defaut propose a la creation");
     }
     verifie(agentAutorise({ agentPolicy: "agents_acceptes" }) && !agentAutorise({ agentPolicy: "humains_seulement" }),
         "agentAutorise distingue les politiques");
+
+    // ── Nombre retenu pour une action (regle partagee bubbleData/listData) ──
+    // ⛔ Regression a ne jamais refaire : cette regle etait definie dans
+    // getBubbleData et appelee depuis getListData → « compteSelonPolitique is not
+    // defined », API 500, sitemap vide.
+    const c = { humains: 3, qtyHumains: 12, agentsAvec: 2, qtyAgentsAvec: 8, agentsSans: 5 };
+    verifie(compteSelonPolitique(c, { agentPolicy: "humains_seulement" }) === 3,
+        "humains seulement : 3 personnes (les agents ne comptent pas)");
+    verifie(compteSelonPolitique(c, { agentPolicy: "humains_seulement", engagementUnit: "h" }) === 12,
+        "humains seulement + unite : 12 heures");
+    verifie(compteSelonPolitique(c, { agentPolicy: "agents_acceptes" }) === 5,
+        "agents acceptes : 3 personnes + 2 agents avec livrable");
+    verifie(compteSelonPolitique(c, { agentPolicy: "agents_acceptes", engagementUnit: "h" }) === 20,
+        "agents acceptes + unite : 12 + 8");
+    verifie(compteSelonPolitique(c, { agentPolicy: "agents_seulement" }) === 2,
+        "agents seulement : 2 agents (les personnes ne comptent pas)");
+    verifie(compteSelonPolitique(c, { agentPolicy: "agents_seulement", engagementUnit: "h" }) === 8,
+        "agents seulement + unite : 8 heures");
+    verifie(compteSelonPolitique(c, {}) === 3 && compteSelonPolitique(c, null) === 3,
+        "politique absente ou action nulle : les personnes (defaut sur)");
 }
 
 console.log(`\n${n - echecs}/${n} verifications OK`);
