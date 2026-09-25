@@ -2,6 +2,8 @@
 // Calcul dynamique des seuils de projets (récursif, supporte hiérarchie N niveaux)
 
 const models = require('../models');
+// Politique « qui peut faire cette action » (helpers/agents.js).
+const { agentAutorise, livrableFourni } = require('../helpers/agents');
 
 /**
  * Calcule le seuil total d'un projet = somme des peopleNeeded de toutes ses actions directes
@@ -71,7 +73,7 @@ async function getProjectProgress(projectId, visited = new Set(), options) {
                 attributes: ['userId', 'actionId', 'quantity'],
                 // emailVerified sert a ecarter les engagements non verifies,
                 // `simule` a ecarter les comptes du jeu de donnees (cf. engagementCompte).
-                include: [{ model: models.User, attributes: ['emailVerified', 'simule'] }],
+                include: [{ model: models.User, attributes: ['emailVerified', 'simule', 'isBot'] }],
             }]
         }]
     });
@@ -84,7 +86,7 @@ async function getProjectProgress(projectId, visited = new Set(), options) {
     if (project.Actions) {
         directThreshold = project.Actions.reduce((sum, a) => sum + (a.peopleNeeded || 0), 0);
         directEngaged = project.Actions.reduce((sum, a) => {
-            const uas = (a.UserActions || []).filter((ua) => engagementCompte(ua, demo));
+            const uas = (a.UserActions || []).filter((ua) => engagementCompte(ua, demo, a));
             if (uas.length === 0) return sum;
             if (a.engagementUnit) {
                 return sum + uas.reduce((s, ua) => s + (ua.quantity || 1), 0);
@@ -168,7 +170,7 @@ async function getChildContribution(childProjectId, parentProjectId) {
  */
 const EXIGER_VERIFICATION_POUR_COMPTER = true;
 
-function engagementCompte(ua, demo) {
+function engagementCompte(ua, demo, action) {
     if (!EXIGER_VERIFICATION_POUR_COMPTER) return true;
     if (!ua || !ua.User) return true;
     if (ua.User.emailVerified === false) return false;
@@ -180,13 +182,23 @@ function engagementCompte(ua, demo) {
     // public — les deux agregations SQL (bubbleData, listData) filtrent `simule`
     // independamment, et les tests verifient les chiffres en ligne.
     if (!demo && ua.User.simule === true) return false;
+
+    // ⛔ AGENTS (comptes marques `isBot`) : un agent ne compte que si l'action
+    // l'accepte ET que son engagement porte un livrable — la preuve que l'action a
+    // vraiment ete faite. Voir helpers/agents.js.
+    if (ua.User.isBot === true) {
+        if (!agentAutorise(action)) return false;
+        if (!livrableFourni(ua)) return false;
+    }
+    // Reciproquement, une action reservee aux agents ne compte pas d'humain.
+    if (ua.User.isBot !== true && action && action.agentPolicy === "agents_seulement") return false;
     return true;
 }
 
 function computeActionsProgress(actions, options) {
     const demo = Boolean(options && options.demo);
     const rows = (actions || []).map((a) => {
-        const uas = (a.UserActions || []).filter((ua) => engagementCompte(ua, demo));
+        const uas = (a.UserActions || []).filter((ua) => engagementCompte(ua, demo, a));
         const engaged = uas.reduce((s, ua) => s + (a.engagementUnit ? (ua.quantity || 1) : 1), 0);
         const needed = a.peopleNeeded || 0;
         // 'active' est une valeur historique des scripts de retrofit = '1' (immediat)
@@ -228,7 +240,7 @@ async function getActionsProgress(projectId, options) {
                 attributes: ['quantity'],
                 // Meme regle que partout : on a besoin de `simule`/`emailVerified`
                 // pour ecarter les engagements non comptables.
-                include: [{ model: models.User, attributes: ['emailVerified', 'simule'] }],
+                include: [{ model: models.User, attributes: ['emailVerified', 'simule', 'isBot'] }],
             }]
         }]
     });

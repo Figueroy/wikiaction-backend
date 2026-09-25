@@ -60,6 +60,14 @@ module.exports = (sequelize, DataTypes) => {
             skills: { type: DataTypes.JSONB, defaultValue: [] },
             engagementUnit: { type: DataTypes.STRING, allowNull: true },
             maxPerPerson: { type: DataTypes.INTEGER, allowNull: true },
+            // Qui peut faire cette action : humains_seulement | agents_acceptes |
+            // agents_seulement. Voir helpers/agents.js — un agent ne compte que si
+            // l'action l'accepte ET que son engagement porte un livrable.
+            agentPolicy: {
+                type: DataTypes.STRING(20),
+                allowNull: false,
+                defaultValue: "humains_seulement",
+            },
         },
         {
             sequelize,

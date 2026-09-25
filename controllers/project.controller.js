@@ -14,6 +14,7 @@ const { idsComptesSemence, estCompteSemenceId, chercheUnPorteur } = require("../
 // Mode demo : reaffiche les engagements des comptes simules (preproduction ou
 // page de pilotage). Par defaut, les compteurs publics ne comptent que le reel.
 const { modeDemo } = require("../helpers/demoMode");
+const { agentAutorise, livrableFourni, politiqueValide, politiqueParDefaut } = require("../helpers/agents");
 
 const validateEmail = (email) => /^[\s@]+@[\s@]+\.[\s@]+$/.test(email);
 
@@ -71,6 +72,10 @@ async function createProject(req, res) {
                 skills: a.skills || [],
                 engagementUnit: a.engagementUnit || null,
                 maxPerPerson: a.maxPerPerson || null,
+                // « Qui peut la faire » : la reponse du wizard, ou le defaut calcule
+                // (humains seulement pour boycotts, signatures, votes, presences
+                // physiques et precommandes). Voir helpers/agents.js.
+                agentPolicy: politiqueValide(a.agentPolicy || politiqueParDefaut(a)),
                 translations: a.translations || {}
             }));
             await models.Action.bulkCreate(actionRecords);
@@ -105,7 +110,7 @@ async function readAllProjects(req, res) {
                 model: models.Action,
                 separate: true,
                 attributes: ["id", "peopleNeeded", "actionLocation", "actionAddress", "tags", "isPaid", "payDescription", "translations", "skills"],
-                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified", "simule"] }] }]
+                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity", "livrable"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified", "simule"] }] }]
             }, {
                 model: models.Project,
                 as: "SubProjects",
@@ -172,7 +177,7 @@ async function readOneProjectById(req, res) {
             include: [{
                 model: models.Action,
                 separate: true,
-                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified", "simule"] }] }]
+                include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity", "livrable"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified", "simule"] }] }]
             }, {
                 model: models.User,
                 attributes: ["username", "isBot"]
@@ -222,7 +227,14 @@ async function readOneProjectById(req, res) {
         if (!demo && Array.isArray(project.Actions)) {
             for (const a of project.Actions) {
                 if (Array.isArray(a.UserActions)) {
-                    const gardes = a.UserActions.filter((ua) => !(ua.User && ua.User.simule === true));
+                    // Meme regle que le comptage (helpers/agents.js) : un engagement
+                    // d'agent ne s'affiche que sur une action qui l'accepte et s'il
+                    // porte un livrable.
+                    const gardes = a.UserActions.filter((ua) => {
+                        if (ua.User && ua.User.simule === true) return false;
+                        if (ua.User && ua.User.isBot === true) return agentAutorise(a) && livrableFourni(ua);
+                        return true;
+                    });
                     if (typeof a.setDataValue === "function") a.setDataValue("UserActions", gardes);
                     else a.UserActions = gardes;
                 }
@@ -309,6 +321,7 @@ async function updateProject(req, res) {
                     payDescription: a.payDescription || null,
                     engagementUnit: a.engagementUnit || null,
                     maxPerPerson: a.maxPerPerson || null,
+                    agentPolicy: politiqueValide(a.agentPolicy || politiqueParDefaut(a)),
                     translations: a.translations || {}
                 }));
                 await models.Action.bulkCreate(actionRecords);
@@ -358,6 +371,7 @@ async function updateProject(req, res) {
                     ...(a.payDescription !== undefined ? { payDescription: a.payDescription } : {}),
                     ...(a.engagementUnit !== undefined ? { engagementUnit: a.engagementUnit } : {}),
                     ...(a.maxPerPerson !== undefined ? { maxPerPerson: a.maxPerPerson } : {}),
+                    ...(a.agentPolicy ? { agentPolicy: politiqueValide(a.agentPolicy) } : {}),
                     translations: a.translations || {}
                 }, { where: { id: a.id, projectId: id } });
             }
@@ -432,7 +446,7 @@ async function readProjectsByUserId(req, res) {
             where: { userId: userData.id },
             include: [
                 { model: models.User, attributes: ["username", "isBot"] },
-                { model: models.Action, separate: true, include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified", "simule"] }] }] }
+                { model: models.Action, separate: true, include: [{ model: models.UserAction, separate: true, attributes: ["userId", "actionId", "realized", "validatedBy", "validatedAt", "quantity", "livrable"], include: [{ model: models.User, attributes: ["credibilityScore", "username", "isBot", "emailVerified", "simule"] }] }] }
             ]
         });
         return res.status(200).json({
@@ -845,7 +859,7 @@ async function getBubbleData(req, res) {
         });
 
         const actions = await models.Action.findAll({
-            attributes: ["id", "projectId", "title", "peopleNeeded", "engagementUnit", "actB4Threshold"],
+            attributes: ["id", "projectId", "title", "peopleNeeded", "engagementUnit", "actB4Threshold", "agentPolicy"],
             raw: true,
         });
 
@@ -853,9 +867,15 @@ async function getBubbleData(req, res) {
         // Fidele a rawSignerCount() du frontend, qui fait `ua.quantity || 1`.
         // ⛔ Le JOIN sur Users avec `emailVerified: true` ecarte les engagements
         // des adresses non confirmees (cf. engagementCompte dans projectThreshold.js).
+        // ⛔ On groupe AUSSI par type de compte et par presence d'un livrable : les
+        // engagements d'AGENTS ne comptent que sur les actions qui les acceptent, et
+        // seulement s'ils portent un livrable (helpers/agents.js). Le regroupement
+        // permet d'appliquer la politique de chaque action sans requete par action.
         const rows = await models.UserAction.findAll({
             attributes: [
                 "actionId",
+                [S.literal('"User"."isBot"'), "estAgent"],
+                [S.literal(`("UserAction"."livrable" IS NOT NULL AND btrim("UserAction"."livrable") <> '')`), "aUnLivrable"],
                 [S.fn("COUNT", S.literal("*")), "cnt"],
                 [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("quantity"), 0), 1)), "qty"],
             ],
@@ -868,21 +888,38 @@ async function getBubbleData(req, res) {
                 required: true,
                 where: { emailVerified: true, ...(demo ? {} : { simule: false }) },
             }],
-            group: ["actionId"],
+            group: ["actionId", S.literal('"User"."isBot"'), S.literal(`("UserAction"."livrable" IS NOT NULL AND btrim("UserAction"."livrable") <> '')`)],
             raw: true,
         });
         const counts = new Map();
         for (const r of rows) {
-            counts.set(r.actionId, {
-                cnt: parseInt(r.cnt, 10) || 0,
-                qty: parseInt(r.qty, 10) || 0,
-            });
+            const cur = counts.get(r.actionId) || { humains: 0, qtyHumains: 0, agentsAvec: 0, qtyAgentsAvec: 0, agentsSans: 0 };
+            const cnt = parseInt(r.cnt, 10) || 0;
+            const qty = parseInt(r.qty, 10) || 0;
+            if (r.estAgent) {
+                if (r.aUnLivrable) { cur.agentsAvec += cnt; cur.qtyAgentsAvec += qty; }
+                else cur.agentsSans += cnt;
+            } else {
+                cur.humains += cnt;
+                cur.qtyHumains += qty;
+            }
+            counts.set(r.actionId, cur);
         }
+        // Nombre retenu pour une action selon sa politique (helpers/agents.js).
+        const compteSelonPolitique = (c, action) => {
+            const unite = Boolean(action && action.engagementUnit);
+            const politique = (action && action.agentPolicy) || "humains_seulement";
+            if (politique === "agents_seulement") return unite ? c.qtyAgentsAvec : c.agentsAvec;
+            if (politique === "agents_acceptes") {
+                return unite ? c.qtyHumains + c.qtyAgentsAvec : c.humains + c.agentsAvec;
+            }
+            return unite ? c.qtyHumains : c.humains;
+        };
 
         const byProject = new Map();
         for (const a of actions) {
-            const c = counts.get(a.id) || { cnt: 0, qty: 0 };
-            const signers = a.engagementUnit ? c.qty : c.cnt;
+            const c = counts.get(a.id) || { humains: 0, qtyHumains: 0, agentsAvec: 0, qtyAgentsAvec: 0, agentsSans: 0 };
+            const signers = compteSelonPolitique(c, a);
             const cur = byProject.get(a.projectId) || { signers: 0, needed: 0, rows: [] };
             cur.signers += signers;
             cur.needed += (a.peopleNeeded || 1);
@@ -980,36 +1017,49 @@ async function getListData(req, res) {
         });
 
         const actions = await models.Action.findAll({
-            attributes: ["id", "projectId", "title", "peopleNeeded", "engagementUnit", "isPaid", "actB4Threshold"],
+            attributes: ["id", "projectId", "title", "peopleNeeded", "engagementUnit", "isPaid", "actB4Threshold", "agentPolicy"],
             raw: true,
         });
 
         const rows = await models.UserAction.findAll({
             attributes: [
                 "actionId",
+                // Meme regroupement que bubbleData : humains / agents avec livrable /
+                // agents sans livrable (cf. helpers/agents.js).
+                [S.literal('"User"."isBot"'), "estAgent"],
+                [S.literal(`("UserAction"."livrable" IS NOT NULL AND btrim("UserAction"."livrable") <> '')`), "aUnLivrable"],
                 [S.fn("COUNT", S.literal("*")), "cnt"],
                 [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("quantity"), 0), 1)), "qty"],
                 [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("User.credibilityScore"), 0), 1)), "wsum"],
             ],
             // ⛔ INNER JOIN : voir bubbleData ci-dessus.
             include: [{ model: models.User, attributes: [], required: true, where: { emailVerified: true, ...(demo ? {} : { simule: false }) } }],
-            group: [S.col("UserAction.actionId")],
+            group: [S.col("UserAction.actionId"), S.literal('"User"."isBot"'), S.literal(`("UserAction"."livrable" IS NOT NULL AND btrim("UserAction"."livrable") <> '')`)],
             raw: true,
         });
         const counts = new Map();
         for (const r of rows) {
-            counts.set(r.actionId, {
-                cnt: parseInt(r.cnt, 10) || 0,
-                qty: parseInt(r.qty, 10) || 0,
-                w: parseFloat(r.wsum) || 0,
-            });
+            const cur = counts.get(r.actionId) || { humains: 0, qtyHumains: 0, agentsAvec: 0, qtyAgentsAvec: 0, agentsSans: 0, w: 0 };
+            const cnt = parseInt(r.cnt, 10) || 0;
+            const qty = parseInt(r.qty, 10) || 0;
+            if (r.estAgent) {
+                if (r.aUnLivrable) { cur.agentsAvec += cnt; cur.qtyAgentsAvec += qty; }
+                else cur.agentsSans += cnt;
+            } else {
+                cur.humains += cnt;
+                cur.qtyHumains += qty;
+            }
+            // `weighted` reste la somme sur les comptes reels (repli d'affichage) :
+            // le pourcentage servi, lui, suit `progress` calcule par le serveur.
+            cur.w += parseFloat(r.wsum) || 0;
+            counts.set(r.actionId, cur);
         }
 
         const byProject = new Map();
         for (const a of actions) {
-            const c = counts.get(a.id) || { cnt: 0, qty: 0, w: 0 };
+            const c = counts.get(a.id) || { humains: 0, qtyHumains: 0, agentsAvec: 0, qtyAgentsAvec: 0, agentsSans: 0, w: 0 };
             const cur = byProject.get(a.projectId) || { signers: 0, needed: 0, weighted: 0, hasPaid: false, rows: [] };
-            const actionSigners = a.engagementUnit ? c.qty : c.cnt;
+            const actionSigners = compteSelonPolitique(c, a);
             cur.signers += actionSigners;
             cur.needed += (a.peopleNeeded || 0);
             cur.weighted += c.w;

@@ -72,6 +72,13 @@ module.exports = (sequelize, DataTypes) => {
                 allowNull: false,
                 defaultValue: 1,
             },
+            // Preuve fournie par un AGENT que l'action a ete faite (lien, reference,
+            // texte). Obligatoire pour qu'un engagement d'agent compte (cf.
+            // helpers/agents.js). Vide pour un engagement humain.
+            livrable: {
+                type: DataTypes.TEXT,
+                allowNull: true,
+            },
         },
         {
             sequelize,

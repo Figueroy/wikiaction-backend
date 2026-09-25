@@ -82,6 +82,9 @@ module.exports = (sequelize, DataTypes) => {
                 allowNull: false,
                 defaultValue: 0,
             },
+            // Humain responsable d'un compte AGENT (compte marque `isBot`) : sur une
+            // plateforme citoyenne, quelqu'un doit repondre de ce qu'un agent fait.
+            operateurEmail: { type: DataTypes.STRING, allowNull: true },
             credibilityScore: {
                 type: DataTypes.FLOAT,
                 allowNull: false,

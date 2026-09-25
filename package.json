@@ -3,11 +3,11 @@
     "version": "1.0.0",
     "main": "index.js",
     "scripts": {
-        "test": "node tests/courriel.test.cjs && node tests/file-courriel.test.cjs && node tests/reprise-projet.test.cjs && node tests/compteurs-simules.test.cjs",
+        "test": "node tests/courriel.test.cjs && node tests/file-courriel.test.cjs && node tests/reprise-projet.test.cjs && node tests/compteurs-simules.test.cjs && node tests/agents.test.cjs",
         "test:courriel": "node tests/courriel.test.cjs",
         "test:file": "node tests/file-courriel.test.cjs",
         "test:reprise": "node tests/reprise-projet.test.cjs",
-        "test:compteurs": "node tests/compteurs-simules.test.cjs",
+        "test:compteurs": "node tests/compteurs-simules.test.cjs && node tests/agents.test.cjs",
         "dev": "nodemon index.js",
         "start": "node index.js"
     },
