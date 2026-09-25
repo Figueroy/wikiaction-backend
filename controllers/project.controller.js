@@ -216,10 +216,15 @@ async function readOneProjectById(req, res) {
         // seulement exclus du calcul, ils ne sont pas renvoyes non plus — sinon la
         // fiche afficherait « 0 / 2 450 » avec 2 279 engagees juste en dessous.
         // En mode demo (preproduction, page de pilotage) tout est renvoye.
+        // ⛔ Passer par setDataValue : pour une instance Sequelize, `a.UserActions = x`
+        // pose une propriete que `toJSON()` ignore (il serialise dataValues) — le
+        // filtre semblait alors sans effet.
         if (!demo && Array.isArray(project.Actions)) {
             for (const a of project.Actions) {
                 if (Array.isArray(a.UserActions)) {
-                    a.UserActions = a.UserActions.filter((ua) => !(ua.User && ua.User.simule === true));
+                    const gardes = a.UserActions.filter((ua) => !(ua.User && ua.User.simule === true));
+                    if (typeof a.setDataValue === "function") a.setDataValue("UserActions", gardes);
+                    else a.UserActions = gardes;
                 }
             }
         }
