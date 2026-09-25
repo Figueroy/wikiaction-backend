@@ -4,6 +4,11 @@ const projectController = require("../controllers/project.controller");
 const checkAuthMiddleware = require("../middleware/check-auth");
 const { getProjectProgress, calculateProjectThreshold } = require("../utils/projectThreshold");
 const { modeDemo, inclureSimules } = require("../helpers/demoMode");
+// ⛔ La route /delegate ci-dessous utilisait `models.Project` / `models.User` alors que
+// `db` n'est defini NULLE PART dans ce fichier : elle levait une ReferenceError
+// et repondait 500 quoi qu'il arrive (avec un createur valide comme sans jeton
+// valide). Elle n'avait donc jamais pu fonctionner.
+const models = require("../models");
 
 router.post(
     "/createProject",
@@ -80,7 +85,7 @@ router.post("/delegate", checkAuthMiddleware.checkAuth, async (req, res) => {
             return res.status(400).json({ message: "projectId required" });
         }
 
-        const project = await db.Project.findByPk(projectId);
+        const project = await models.Project.findByPk(projectId);
         if (!project) return res.status(404).json({ message: "Project not found" });
 
         // Seul le createur peut deleguer
@@ -99,8 +104,8 @@ router.post("/delegate", checkAuthMiddleware.checkAuth, async (req, res) => {
         }
 
         const targetUser = courriel
-            ? await db.User.findOne({ where: { email: courriel } })
-            : await db.User.findByPk(delegatedToId);
+            ? await models.User.findOne({ where: { email: courriel } })
+            : await models.User.findByPk(delegatedToId);
         if (!targetUser) {
             return res.status(404).json({ message: "User not found with this email" });
         }
