@@ -63,29 +63,53 @@ router.post(
     projectController.linkSubProject
 );
 
-// POST /project/delegate — Delegate a project to another user
+// POST /project/delegate — Deleguer un projet a une personne (badge 🤝 sur la
+// fiche). Le createur reste le createur : c'est une delegation, PAS un transfert
+// de propriete (le transfert, c'est /delegateProject/:id).
+// ⛔ Cette route lisait `req.userData.userId`, que checkAuth ne remplit JAMAIS
+// (il pose `req.user`) : elle refusait donc toujours en 403, et la delegation
+// n'etait atteignable par aucun chemin. Corrige : les deux conventions sont
+// acceptees.
+// ⛔ Elle n'accepte pas seulement un identifiant : l'interface demande une
+// ADRESSE. On accepte donc delegatedToEmail, et l'absence des deux signifie
+// « retirer la delegation » (sinon il n'existait aucun moyen de la defaire).
 router.post("/delegate", checkAuthMiddleware.checkAuth, async (req, res) => {
     try {
-        const { projectId, delegatedToId } = req.body;
-        if (!projectId || !delegatedToId) {
-            return res.status(400).json({ message: "projectId and delegatedToId required" });
+        const { projectId, delegatedToId, delegatedToEmail } = req.body || {};
+        if (!projectId) {
+            return res.status(400).json({ message: "projectId required" });
         }
 
         const project = await db.Project.findByPk(projectId);
         if (!project) return res.status(404).json({ message: "Project not found" });
 
-        // Only the creator can delegate
-        const tokenUserId = req.userData ? req.userData.userId : null;
-        if (!tokenUserId || tokenUserId !== project.userId) {
+        // Seul le createur peut deleguer
+        const tokenUserId = req.user ? req.user.id : (req.userData ? req.userData.userId : null);
+        if (!tokenUserId || Number(tokenUserId) !== Number(project.userId)) {
             return res.status(403).json({ message: "Only the project creator can delegate" });
         }
 
-        const targetUser = await db.User.findByPk(delegatedToId);
-        if (!targetUser) return res.status(404).json({ message: "Target user not found" });
+        const courriel = typeof delegatedToEmail === "string" ? delegatedToEmail.trim().toLowerCase() : "";
 
-        project.delegatedTo = delegatedToId;
-        project.delegatedAt = new Date();
-        await project.save();
+        // Ni identifiant ni adresse : on retire la delegation.
+        if (!delegatedToId && !courriel) {
+            await project.update({ delegatedTo: null, delegatedAt: null });
+            console.log(`[PROJET] delegation retiree sur ${project.id}`);
+            return res.json({ message: "Delegation removed", delegatedTo: null, delegatedAt: null });
+        }
+
+        const targetUser = courriel
+            ? await db.User.findOne({ where: { email: courriel } })
+            : await db.User.findByPk(delegatedToId);
+        if (!targetUser) {
+            return res.status(404).json({ message: "User not found with this email" });
+        }
+        if (Number(targetUser.id) === Number(project.userId)) {
+            return res.status(400).json({ message: "You are already the creator" });
+        }
+
+        await project.update({ delegatedTo: targetUser.id, delegatedAt: new Date() });
+        console.log(`[PROJET] ${project.id} delegue a ${targetUser.email}`);
 
         res.json({
             message: "Project delegated",
