@@ -13,7 +13,7 @@ const { computeActionsProgress, getActionsProgress, aggregateRows, aggregateProj
 const { idsComptesSemence, estCompteSemenceId, chercheUnPorteur } = require("../helpers/carrier");
 // Mode demo : reaffiche les engagements des comptes simules (preproduction ou
 // page de pilotage). Par defaut, les compteurs publics ne comptent que le reel.
-const { modeDemo } = require("../helpers/demoMode");
+const { modeDemo, inclureSimules } = require("../helpers/demoMode");
 const { agentAutorise, livrableFourni, politiqueValide, politiqueParDefaut } = require("../helpers/agents");
 
 const validateEmail = (email) => /^[\s@]+@[\s@]+\.[\s@]+$/.test(email);
@@ -216,7 +216,7 @@ async function readOneProjectById(req, res) {
         }
         // Progression action par action : sert au frontend pour afficher
         // "n/N actions declenchees" (un projet ne se lance que si toutes le sont).
-        const demo = modeDemo(req);
+        const demo = inclureSimules(req);
         // Compteurs PUBLICS : les engagements des comptes simules ne sont pas
         // seulement exclus du calcul, ils ne sont pas renvoyes non plus — sinon la
         // fiche afficherait « 0 / 2 450 » avec 2 279 engagees juste en dessous.
@@ -456,7 +456,7 @@ async function readProjectsByUserId(req, res) {
             projects: projects.map(p => {
                 const j = p.toJSON();
                 const mode = j.thresholdAggregation === 'toutes' ? 'toutes' : 'somme';
-                const agg = aggregateProjectProgress(j.Actions, mode, { demo: modeDemo(req) });
+                const agg = aggregateProjectProgress(j.Actions, mode, { demo: inclureSimules(req) });
                 j.thresholdAggregation = mode;
                 j.progress = agg.progress;
                 if (agg.sides.length) j.sides = agg.sides;
@@ -669,7 +669,7 @@ async function getSignerMap(req, res) {
         // ⛔ Les comptes simules (jeu de donnees) ne figurent pas sur la carte du
         // reseau : 4 601 d'entre eux ont un code postal et rempliraient la carte de
         // membres qui n'existent pas. Le mode demo les reaffiche.
-        const demo = modeDemo(req);
+        const demo = inclureSimules(req);
         const fsaData = {};
         const actions = project.Actions || [];
         actions.forEach(a => {
@@ -764,7 +764,7 @@ function _saveGeocodeCache() {
 
 async function getMapMarkers(req, res) {
     try {
-        const demo = modeDemo(req);
+        const demo = inclureSimules(req);
         const projects = await models.Project.findAll({
             where: { isPublished: true },
             attributes: ["id", "title", "description", "scope", "location", "labels", "isLaunched", "collection"],
@@ -852,7 +852,7 @@ async function getBubbleData(req, res) {
         // cette colonne, un parent sans action sortait a `needed: 0` -> la bulle
         // affichait « 0 / 0 » et un ratio arbitraire. Le frontend agrege la branche
         // (getRollupThreshold, meme regle que la liste des projets).
-        const demo = modeDemo(req);
+        const demo = inclureSimules(req);
         const projects = await models.Project.findAll({
             where: { isPublished: true },
             attributes: ["id", "title", "translations", "scope", "isLaunched", "collection", "createdAt", "thresholdAggregation", "parentProjectId"],
@@ -990,7 +990,7 @@ async function getListData(req, res) {
         const S = models.sequelize;
         const userId = req.query.userId ? parseInt(req.query.userId) : null;
 
-        const demo = modeDemo(req);
+        const demo = inclureSimules(req);
         const projects = await models.Project.findAll({
             where: { isPublished: true },
             order: [["createdAt", "DESC"]],

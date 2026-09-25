@@ -3,7 +3,7 @@ const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 const { aggregateProjectProgress } = require("../utils/projectThreshold");
-const { modeDemo } = require("../helpers/demoMode");
+const { modeDemo, inclureSimules } = require("../helpers/demoMode");
 const { motDePasseFuite } = require("../helpers/passwordLeak");
 const {
     validateEmail,
@@ -970,7 +970,7 @@ async function getPublicProfile(req, res) {
         ).map(p => {
             const j = p.toJSON();
             const mode = j.thresholdAggregation === 'toutes' ? 'toutes' : 'somme';
-            const agg = aggregateProjectProgress(j.Actions, mode, { demo: modeDemo(req) });
+            const agg = aggregateProjectProgress(j.Actions, mode, { demo: inclureSimules(req) });
             j.thresholdAggregation = mode;
             j.progress = agg.progress;
             if (agg.sides.length) j.sides = agg.sides;

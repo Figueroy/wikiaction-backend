@@ -3,7 +3,7 @@ const router = express.Router();
 const projectController = require("../controllers/project.controller");
 const checkAuthMiddleware = require("../middleware/check-auth");
 const { getProjectProgress, calculateProjectThreshold } = require("../utils/projectThreshold");
-const { modeDemo } = require("../helpers/demoMode");
+const { modeDemo, inclureSimules } = require("../helpers/demoMode");
 
 router.post(
     "/createProject",
@@ -102,7 +102,7 @@ router.post("/delegate", checkAuthMiddleware.checkAuth, async (req, res) => {
 router.get("/threshold/:id", async (req, res) => {
     try {
         const { id } = req.params;
-        const progress = await getProjectProgress(id, new Set(), { demo: modeDemo(req) });
+        const progress = await getProjectProgress(id, new Set(), { demo: inclureSimules(req) });
         return res.status(200).json(progress);
     } catch (error) {
         return res.status(500).json({ message: error.message });
@@ -128,7 +128,7 @@ router.get("/tree/:id", async (req, res) => {
             });
             if (!project) return null;
             
-            const progress = await getProjectProgress(projectId, new Set(), { demo: modeDemo(req) });
+            const progress = await getProjectProgress(projectId, new Set(), { demo: inclureSimules(req) });
             
             const children = await models.Project.findAll({
                 where: { parentProjectId: projectId },

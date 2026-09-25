@@ -42,4 +42,25 @@ function modeDemo(req) {
     return estAdmin(req) || estPreproduction(req);
 }
 
-module.exports = { modeDemo, estAdmin, estPreproduction, ADMIN_KEY_HASH };
+/**
+ * Réglage d'AFFICHAGE : faut-il REMONTRER les engagements des comptes simulés
+ * dans les compteurs publics (liste, bulles, fiches, carte) ?
+ *
+ * Interrupteur unique, sans toucher au code : `AFFICHER_SIMULES=true` remet
+ * l'affichage d'avant le marquage ; `false` (ou absent) ne montre que le réel.
+ * Un changement de variable suffit à rebasculer — aucun déploiement de code.
+ *
+ * ⛔ Ce réglage ne concerne QUE l'affichage. Les décisions qui exigent des
+ * engagements réels (lancement d'un projet, notifications 50 % / 95 %) ne le
+ * consultent pas : elles restent sur `modeDemo`, donc strictes par défaut.
+ */
+function afficherSimules() {
+    return /^(1|true|oui|yes)$/i.test(String(process.env.AFFICHER_SIMULES || ""));
+}
+
+/** Faut-il inclure les comptes simulés dans cet affichage ? */
+function inclureSimules(req) {
+    return afficherSimules() || modeDemo(req);
+}
+
+module.exports = { modeDemo, afficherSimules, inclureSimules, estAdmin, estPreproduction, ADMIN_KEY_HASH };
