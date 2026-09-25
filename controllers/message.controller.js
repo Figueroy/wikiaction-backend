@@ -60,12 +60,16 @@ exports.conversations = async (req, res) => {
 
         const partnerIds = Object.keys(convMap).map(Number);
         let partnerMap = {};
+        // ⛔ `credibilityMap` etait declare DANS le bloc ci-dessous et lu plus bas
+        // (construction des conversations) : hors portee -> 500 sur
+        // /message/conversations pour tout compte ayant au moins une conversation.
+        // Trouve par le controle eslint `no-undef` du 25 sept 2026.
+        const credibilityMap = {};
         if (partnerIds.length > 0) {
             const partners = await models.User.findAll({
                 where: { id: { [Op.in]: partnerIds } },
                 attributes: ["id", "username", "credibilityScore", "isBot"],
             });
-            const credibilityMap = {};
             for (const p of partners) {
                 partnerMap[p.id] = p.username;
                 credibilityMap[p.id] = p.credibilityScore;

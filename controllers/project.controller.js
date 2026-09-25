@@ -293,8 +293,15 @@ async function updateProject(req, res) {
             }
 
             // Create only new actions (those without an ID)
+            // ⛔ `actionRecords` etait declare DANS ce bloc mais utilise plus bas
+            // (boucle allActionUuids, resolution des dependances) : hors portee des
+            // qu'une action du bloc sortait, donc ReferenceError -> 500 a CHAQUE
+            // modification de projet comportant une nouvelle action. Trouve par le
+            // controle eslint `no-undef` du 25 sept 2026 (l'erreur n'existait que
+            // dans le chemin d'execution, invisible a node --check).
+            let actionRecords = [];
             if (newActions.length > 0) {
-                const actionRecords = newActions.map(a => ({
+                actionRecords = newActions.map(a => ({
                     id: uuidv4(), projectId: id, title: a.title,
                     contains: a.contains || a.desc || a.description || '',
                     peopleNeeded: a.peopleNeeded || a.seuil || 1,
