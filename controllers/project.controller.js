@@ -212,6 +212,17 @@ async function readOneProjectById(req, res) {
         // Progression action par action : sert au frontend pour afficher
         // "n/N actions declenchees" (un projet ne se lance que si toutes le sont).
         const demo = modeDemo(req);
+        // Compteurs PUBLICS : les engagements des comptes simules ne sont pas
+        // seulement exclus du calcul, ils ne sont pas renvoyes non plus — sinon la
+        // fiche afficherait « 0 / 2 450 » avec 2 279 engagees juste en dessous.
+        // En mode demo (preproduction, page de pilotage) tout est renvoye.
+        if (!demo && Array.isArray(project.Actions)) {
+            for (const a of project.Actions) {
+                if (Array.isArray(a.UserActions)) {
+                    a.UserActions = a.UserActions.filter((ua) => !(ua.User && ua.User.simule === true));
+                }
+            }
+        }
         const actionsProgress = computeActionsProgress(project.Actions, { demo });
         // Progression agregee (mode 'somme' ou 'toutes') : le frontend affiche cette valeur
         // au lieu de la recalculer. `sides` n'est rempli qu'en mode 'toutes'.
@@ -615,7 +626,7 @@ async function getSignerMap(req, res) {
                 include: [{
                     model: models.UserAction,
                     attributes: ["userId", "actionId"],
-                    include: [{ model: models.User, attributes: ["id", "username", "postalCode", "isBot"] }]
+                    include: [{ model: models.User, attributes: ["id", "username", "postalCode", "isBot", "simule"] }]
                 }]
             }]
         });
@@ -636,11 +647,16 @@ async function getSignerMap(req, res) {
         }
 
         // Collect FSA -> { users, actions } from signers of physical actions
+        // ⛔ Les comptes simules (jeu de donnees) ne figurent pas sur la carte du
+        // reseau : 4 601 d'entre eux ont un code postal et rempliraient la carte de
+        // membres qui n'existent pas. Le mode demo les reaffiche.
+        const demo = modeDemo(req);
         const fsaData = {};
         const actions = project.Actions || [];
         actions.forEach(a => {
             if (a.actionLocation === 'online') return;
             (a.UserActions || []).forEach(ua => {
+                if (ua.User && ua.User.simule === true && !demo) return;
                 if (ua.User && ua.User.postalCode && ua.User.postalCode.trim()) {
                     const fsa = ua.User.postalCode.trim().substring(0, 3).toUpperCase();
                     if (fsa.length < 2) return;
