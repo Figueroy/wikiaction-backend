@@ -121,9 +121,14 @@ async function flush(opts = {}) {
     for (const row of lots) {
         const p = row.payload || {};
         try {
+            // `strict: true` : un echec du fournisseur doit remonter pour que la
+            // ligne reste en file et soit reessayee. Sans ca, le `catch` ci-dessous
+            // ne se declenchait jamais et un courriel refuse (401 « IP non
+            // autorisee », quota atteint) etait marque « envoye ».
             await sendThresholdNotificationEmail(
                 row.toEmail, p.username, p.actionName, p.start,
-                p.thresholdReached, p.peopleNeeded, p.current, p.language, p.projectId
+                p.thresholdReached, p.peopleNeeded, p.current, p.language, p.projectId,
+                { strict: true }
             );
             await row.update({ status: "sent", sentAt: new Date(), attempts: row.attempts + 1 });
             sent++;

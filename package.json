@@ -3,7 +3,9 @@
     "version": "1.0.0",
     "main": "index.js",
     "scripts": {
-        "test": "echo \"Error: no test specified\" && exit 1",
+        "test": "node tests/courriel.test.cjs && node tests/file-courriel.test.cjs",
+        "test:courriel": "node tests/courriel.test.cjs",
+        "test:file": "node tests/file-courriel.test.cjs",
         "dev": "nodemon index.js",
         "start": "node index.js"
     },

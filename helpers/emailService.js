@@ -1,9 +1,30 @@
 require("dotenv").config();
-const SibApiV3Sdk = require("sib-api-v3-sdk");
-SibApiV3Sdk.ApiClient.instance.authentications["api-key"].apiKey =
-    process.env.BREVO_API_KEY;
 
-const apiInstance = new SibApiV3Sdk.TransactionalEmailsApi();
+// ⛔ INTERFACE D'ENVOI UNIQUE : ce fichier ne connait AUCUN fournisseur.
+// Il construit les modeles (HTML, 5 langues) et remet le message a
+// helpers/emailTransport.js, qui decide du fournisseur et de l'adresse d'envoi.
+const transport = require("./emailTransport");
+
+// ═══════════════════════════════════════════════════════════════════════════
+// FLUX DE CHAQUE COURRIEL
+//
+//   transactional  1 courriel = 1 destinataire. Recoit les messages dont depend
+//                  l'acces au compte (code de connexion, verification d'adresse,
+//                  changement d'adresse), les confirmations personnelles, et les
+//                  mises a jour de projet/action envoyees a leur porteur.
+//   bulk           1 evenement = N destinataires. Recoit tout ce qui part en
+//                  groupe : palier atteint (tous les engages), alertes aux
+//                  engages, rappels, rappels de realisation (porteur -> engages).
+//
+// La regle est le NOMBRE DE DESTINATAIRES, pas le sujet du courriel : une mise a
+// jour de projet va au porteur seul aujourd'hui, donc transactionnel ; le jour ou
+// elle partira a tous les membres, elle basculera en groupe (une seule ligne a
+// changer, ici).
+//
+// Chaque flux a sa propre adresse d'envoi, donc ses propres SPF/DKIM et sa
+// propre reputation : un envoi groupe qui part mal ne doit pas faire tomber les
+// codes de connexion. Voir helpers/emailTransport.js.
+// ═══════════════════════════════════════════════════════════════════════════
 
 const BASE_URL = "https://wikiaction.org";
 
@@ -161,19 +182,24 @@ function buildEmailHtml(t, bodyLines, ctaLabel, ctaUrl) {
     return html;
 }
 
-async function sendEmail(params) {
-    if (!apiInstance) {
-        console.log("[EMAIL] No Brevo API key - skipping:", params.to?.[0]?.email);
-        return;
+// Passage unique vers l'interface d'envoi. `flow` est obligatoire : c'est lui
+// qui choisit l'adresse d'envoi (et donc le sous-domaine, SPF et DKIM) et qui
+// separe les envois groupes des courriels de compte.
+// `strict: true` remonte l'echec (utilise par la file d'attente, pour reessayer) ;
+// sinon l'echec est journalise sans casser la requete de l'utilisateur.
+async function sendEmail({ flow, to, subject, htmlContent, strict }) {
+    const destinataire = Array.isArray(to) ? (to[0] && to[0].email) : to;
+    if (!destinataire) {
+        console.log("[EMAIL] destinataire manquant, envoi abandonne:", subject);
+        return { ok: false, id: null, error: "destinataire manquant" };
     }
-    try {
-        const sent = await apiInstance.sendTransacEmail(params);
-        console.log("[EMAIL] Sent OK:", params.to && params.to[0] ? params.to[0].email : "", sent && sent.messageId ? sent.messageId : "");
-    } catch (e) {
-        // Logguer le corps complet: Brevo y inclut l'IP sortante a autoriser
-        console.log("[EMAIL] Send failed:", e.message,
-            JSON.stringify((e.response && (e.response.body || e.response.text)) || ""));
-    }
+    return transport.send({
+        flow,
+        to: destinataire,
+        subject,
+        html: htmlContent,
+        strict: Boolean(strict),
+    });
 }
 
 // ═══════════════════════════════════════
@@ -190,7 +216,7 @@ async function sendOTPEmail(email, otp, language) {
         'Your One-Time Password (OTP) is:',
         '<span style="font-size:24px;color:#DDA965;font-weight:bold">' + otp + '</span>',
     ], null, null);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email }], subject, htmlContent });
     return otp;
 }
 
@@ -207,7 +233,7 @@ async function sendAccountCreationConfirmationEmail(email, username, language) {
         language === 'hi' ? 'Aapka account <strong>' + username + '</strong> safaltapoorvak banaaya gaya hai.' :
         'Your account <strong>' + username + '</strong> has been successfully created.',
     ], null, null);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email }], subject, htmlContent });
 }
 
 async function sendAccountUpdateConfirmationEmail(email, username, language) {
@@ -220,7 +246,7 @@ async function sendAccountUpdateConfirmationEmail(email, username, language) {
         language === 'hi' ? 'Aapke account ki jaankari update ki gayi hai.' :
         'Your account information has been updated.',
     ], null, null);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email }], subject, htmlContent });
 }
 
 async function sendAccountDeletionConfirmationEmail(email, username, language) {
@@ -233,7 +259,7 @@ async function sendAccountDeletionConfirmationEmail(email, username, language) {
         language === 'hi' ? 'Aapka account <strong>' + username + '</strong> delete kar diya gaya hai.' :
         'Your account <strong>' + username + '</strong> has been deleted.',
     ], null, null);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email }], subject, htmlContent });
 }
 
 // ═══════════════════════════════════════
@@ -246,7 +272,7 @@ async function sendProjectCreationEmail(email, username, projectName, language, 
         t.projectCreated + ' <strong>' + projectName + '</strong> ' + t.createdSuccess,
         t.canAddActions,
     ], t.viewProject, url);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: t.subjectCreated + ' — ' + projectName, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email }], subject: t.subjectCreated + ' — ' + projectName, htmlContent });
 }
 
 async function sendProjectUpdateEmail(email, username, projectName, language, projectId) {
@@ -256,7 +282,7 @@ async function sendProjectUpdateEmail(email, username, projectName, language, pr
         t.projectUpdated + ' <strong>' + projectName + '</strong> ' + t.updatedBody,
         t.reviewChanges,
     ], t.viewProject, url);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: t.subjectUpdated + ' — ' + projectName, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email }], subject: t.subjectUpdated + ' — ' + projectName, htmlContent });
 }
 
 // ═══════════════════════════════════════
@@ -269,7 +295,7 @@ async function sendActionCreationEmail(email, username, actionName, language, pr
         t.actionCreated + ' <strong>' + actionName + '</strong> ' + t.actionSuccess,
         t.canInvite,
     ], t.viewAction, url);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: t.subjectActionCreated + ' — ' + actionName, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email }], subject: t.subjectActionCreated + ' — ' + actionName, htmlContent });
 }
 
 async function sendActionUpdateEmail(email, username, actionName, language, projectId) {
@@ -280,7 +306,7 @@ async function sendActionUpdateEmail(email, username, actionName, language, proj
         ' <strong>' + actionName + '</strong> ' + t.updatedBody,
         t.reviewChanges,
     ], t.viewAction, url);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: t.subjectUpdated + ' — ' + actionName, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email }], subject: t.subjectUpdated + ' — ' + actionName, htmlContent });
 }
 
 // ═══════════════════════════════════════
@@ -294,7 +320,7 @@ async function sendActionAlertEmail(email, username, actionName, language, proje
         ' <strong>' + actionName + '</strong> ' + (language === 'fr' ? "a atteint son seuil !" : language === 'es' ? "ha alcanzado su umbral!" : language === 'it' ? "ha raggiunto la sua soglia!" : language === 'hi' ? "apni seema tak pahunch gaya hai!" : "has reached its threshold!"),
         t.canAddActions,
     ], t.viewAction, url);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: (language === 'fr' ? "Seuil atteint" : language === 'es' ? "Umbral alcanzado" : language === 'it' ? "Soglia raggiunta" : language === 'hi' ? "Seema prapt" : "Threshold reached") + ' — ' + actionName, htmlContent });
+    await sendEmail({ flow: "bulk", to: [{ email }], subject: (language === 'fr' ? "Seuil atteint" : language === 'es' ? "Umbral alcanzado" : language === 'it' ? "Soglia raggiunta" : language === 'hi' ? "Seema prapt" : "Threshold reached") + ' — ' + actionName, htmlContent });
 }
 
 // ═══════════════════════════════════════
@@ -307,7 +333,7 @@ async function sendDeletionEmail(email, username, projectName, isProject, langua
         (isProject ? t.projectCreated : t.actionCreated) + ' <strong>' + projectName + '</strong> ' +
         (language === 'fr' ? "a ete supprime." : language === 'es' ? "ha sido eliminado." : language === 'it' ? "e stato eliminato." : language === 'hi' ? "delete kar diya gaya hai." : "has been deleted."),
     ], null, null);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email }], subject, htmlContent });
 }
 
 // ═══════════════════════════════════════
@@ -320,20 +346,30 @@ async function sendActionSignConfirmationEmail(email, username, actionName, lang
         (language === 'fr' ? "Vous vous etes engage sur l'action" : language === 'es' ? "Te has comprometido con la accion" : language === 'it' ? "Ti sei impegnato nell'azione" : language === 'hi' ? "Aapne action par sign kiya hai" : "You have committed to the action") +
         ' <strong>' + actionName + '</strong>.',
     ], t.viewAction, url);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: (language === 'fr' ? "Engagement confirme" : language === 'es' ? "Compromiso confirmado" : language === 'it' ? "Impegno confermato" : language === 'hi' ? "Pratibaddhata confirm" : "Commitment confirmed") + ' — ' + actionName, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email }], subject: (language === 'fr' ? "Engagement confirme" : language === 'es' ? "Compromiso confirmado" : language === 'it' ? "Impegno confermato" : language === 'hi' ? "Pratibaddhata confirm" : "Commitment confirmed") + ' — ' + actionName, htmlContent });
 }
 
 // ═══════════════════════════════════════
 // Threshold notification
 // ═══════════════════════════════════════
-async function sendThresholdNotificationEmail(email, username, projectName, language, projectId) {
+// ⛔ CONTRAT D'APPEL — ne pas reduire cette signature.
+// Les deux appelants (controllers/userAction.controller.js et helpers/emailQueue.js)
+// passent 9 arguments, dans cet ordre :
+//   (email, username, actionName, start, thresholdReached, peopleNeeded, current,
+//    language, projectId)
+// La signature avait ete reduite a 5 parametres sans toucher aux appelants :
+// `language` recevait alors la date de debut (donc repli FR systematique) et
+// `projectId` recevait le palier (50/95/100) — le bouton du courriel envoyait
+// vers /projets/95, soit un projet sans rapport. Corrige ici : les noms
+// correspondent a ce que les appelants envoient reellement.
+async function sendThresholdNotificationEmail(email, username, actionName, start, thresholdReached, peopleNeeded, current, language, projectId, options) {
     const t = i18n(language);
     const url = BASE_URL + '/projets/' + projectId;
     const htmlContent = buildEmailHtml(t, [
-        t.projectCreated + ' <strong>' + projectName + '</strong> ' +
+        t.projectCreated + ' <strong>' + actionName + '</strong> ' +
         (language === 'fr' ? "a atteint son seuil de mobilisation !" : language === 'es' ? "ha alcanzado su umbral de movilizacion!" : language === 'it' ? "ha raggiunto la sua soglia di mobilitazione!" : language === 'hi' ? "apni mobilization seema tak pahunch gaya hai!" : "has reached its mobilization threshold!"),
     ], t.viewProject, url);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: (language === 'fr' ? "Seuil atteint" : language === 'es' ? "Umbral alcanzado" : language === 'it' ? "Soglia raggiunta" : language === 'hi' ? "Seema prapt" : "Threshold reached") + ' — ' + projectName, htmlContent });
+    return sendEmail({ flow: "bulk", to: [{ email }], subject: (language === 'fr' ? "Seuil atteint" : language === 'es' ? "Umbral alcanzado" : language === 'it' ? "Soglia raggiunta" : language === 'hi' ? "Seema prapt" : "Threshold reached") + ' — ' + actionName, htmlContent, strict: options && options.strict });
 }
 
 // ═══════════════════════════════════════
@@ -347,7 +383,7 @@ async function sendActionReminderEmail(email, username, actionName, language, pr
         ' <strong>' + actionName + '</strong> ' +
         (language === 'fr' ? "attend votre realisation." : language === 'es' ? "espera tu realizacion." : language === 'it' ? "aspetta la tua realizzazione." : language === 'hi' ? "aapke poora karne ka intezaar kar raha hai." : "awaits your completion."),
     ], t.viewAction, url);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: (language === 'fr' ? "Rappel" : language === 'es' ? "Recordatorio" : language === 'it' ? "Promemoria" : language === 'hi' ? "Reminder" : "Reminder") + ' — ' + actionName, htmlContent });
+    await sendEmail({ flow: "bulk", to: [{ email }], subject: (language === 'fr' ? "Rappel" : language === 'es' ? "Recordatorio" : language === 'it' ? "Promemoria" : language === 'hi' ? "Reminder" : "Reminder") + ' — ' + actionName, htmlContent });
 }
 
 // ═══════════════════════════════════════
@@ -363,7 +399,7 @@ async function sendRealizationReminderEmail(email, username, projectTitle, actio
         t.reminderAsk,
         '<span style="font-size:12px;color:#999">' + t.reminderNote + '</span>',
     ], t.confirmActions, url);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject: t.subjectReminder + ' — ' + projectTitle, htmlContent });
+    await sendEmail({ flow: "bulk", to: [{ email }], subject: t.subjectReminder + ' — ' + projectTitle, htmlContent });
 }
 
 // ═══════════════════════════════════════
@@ -405,7 +441,7 @@ async function sendEmailVerificationEmail(email, username, language, token) {
         language === "hi" ? "Mera email confirm karen" :
         "Confirm my email",
         url);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email }], subject, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email }], subject, htmlContent });
 }
 
 // Envoye a l'ANCIENNE adresse lors d'une demande de changement. Tant que le
@@ -442,7 +478,7 @@ async function sendEmailChangeConfirmationEmail(emailAncienne, username, languag
         language === "hi" ? "Badlav confirm karen" :
         "Confirm the change",
         url);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email: emailAncienne }], subject, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email: emailAncienne }], subject, htmlContent });
 }
 
 // Etape 2 : envoye a la NOUVELLE adresse. C'est la seule preuve qu'on la possede.
@@ -479,7 +515,7 @@ async function sendNewAddressConfirmationEmail(nouvelleAdresse, username, langua
         language === "hi" ? "Mera naya pata confirm karen" :
         "Confirm my new address",
         url);
-    await sendEmail({ sender: { email: "noreply@wikiaction.org", name: "Wikiaction" }, to: [{ email: nouvelleAdresse }], subject, htmlContent });
+    await sendEmail({ flow: "transactional", to: [{ email: nouvelleAdresse }], subject, htmlContent });
 }
 
 module.exports = {
