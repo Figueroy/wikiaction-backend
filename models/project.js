@@ -42,6 +42,10 @@ module.exports = (sequelize, DataTypes) => {
             description: { type: DataTypes.TEXT },
             solution: { type: DataTypes.TEXT },
             mobilization: { type: DataTypes.TEXT },
+            // Bloc « Données et méthode » : tableaux, chiffres et calculs qui
+            // appuient le problème ou la solution. Facultatif et sans limite de
+            // longueur ; il est replié sur la page du projet.
+            dataMethod: { type: DataTypes.TEXT },
             start: { type: DataTypes.DATEONLY, allowNull: true },
             end: { type: DataTypes.DATEONLY, allowNull: true },
             isLaunched: {

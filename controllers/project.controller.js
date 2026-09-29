@@ -20,7 +20,7 @@ const validateEmail = (email) => /^[\s@]+@[\s@]+\.[\s@]+$/.test(email);
 
 async function createProject(req, res) {
     try {
-        const { title, description, solution, mobilization, start, end, scope, collection, location, labels, parentProjectId, solutionPercent, translations } = req.body;
+        const { title, description, solution, mobilization, dataMethod, start, end, scope, collection, location, labels, parentProjectId, solutionPercent, translations } = req.body;
         // Mode d'agregation du seuil : 'toutes' = chaque action a son propre seuil (marche a deux cotes)
         const thresholdAggregation = req.body.thresholdAggregation === 'toutes' ? 'toutes' : 'somme';
         const { user: userDataToken } = req;
@@ -42,6 +42,7 @@ async function createProject(req, res) {
             return res.status(400).json({ message: "This exact project already exists" });
         const project = await models.Project.create({
             id: uuidv4(), title, email: user.email, description, solution, mobilization,
+            dataMethod: dataMethod || null,
             start, end, isLaunched: false, userId: user.id, scope: scope || 'local', collection: collection || null, location: location || null, labels: labels || [], parentProjectId: parentProjectId || null, solutionPercent: solutionPercent || null, translations: req.body.translations || {}, thresholdAggregation
         });
         
@@ -260,7 +261,7 @@ async function readOneProjectById(req, res) {
 async function updateProject(req, res) {
     try {
         const { id } = req.params;
-        const { title, description, solution, mobilization, start, end, scope, collection, location, labels, parentProjectId, solutionPercent, translations } = req.body;
+        const { title, description, solution, mobilization, dataMethod, start, end, scope, collection, location, labels, parentProjectId, solutionPercent, translations } = req.body;
         const { user: userData } = req;
         const project = await models.Project.findOne({ where: { id } });
         if (!project) return res.status(404).json({ message: "Project not found" });
@@ -277,7 +278,7 @@ async function updateProject(req, res) {
                 });
             }
         }
-        await project.update({ title, description, solution, mobilization, start: start || null, end: end || null, scope, collection, location, labels, parentProjectId, solutionPercent, translations: translations || project.translations || {}, thresholdAggregation: (req.body.thresholdAggregation === 'toutes' || req.body.thresholdAggregation === 'somme') ? req.body.thresholdAggregation : (project.thresholdAggregation || 'somme') });
+        await project.update({ title, description, solution, mobilization, dataMethod: (dataMethod === undefined ? project.dataMethod : (dataMethod || null)), start: start || null, end: end || null, scope, collection, location, labels, parentProjectId, solutionPercent, translations: translations || project.translations || {}, thresholdAggregation: (req.body.thresholdAggregation === 'toutes' || req.body.thresholdAggregation === 'somme') ? req.body.thresholdAggregation : (project.thresholdAggregation || 'somme') });
 
         // If actions are provided, preserve existing ones (by ID), create new ones, delete removed ones
         const actions = req.body.actions;
