@@ -195,8 +195,12 @@ async function readOneProjectById(req, res) {
                 required: false
             }, {
                 model: models.Project,
+                // `translations` est necessaire pour que le fil d'Ariane de la
+                // fiche projet affiche le titre du parent dans la langue du
+                // lecteur. On ne l'ajoute qu'ici : sur les listes, ce champ
+                // pese environ 2,2 Ko par projet.
                 as: "ParentProject",
-                attributes: ["id", "title"],
+                attributes: ["id", "title", "translations"],
                 required: false
             }]
         });
