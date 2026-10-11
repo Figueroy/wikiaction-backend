@@ -9,6 +9,17 @@ const app = express();
 // connexion enregistreraient la mauvaise adresse). 1 = un seul saut de confiance.
 app.set("trust proxy", 1);
 
+// En-tetes de securite. CSP desactivee (le frontend la pose lui-meme via
+// Cloudflare Pages) et CORP en cross-origin : la valeur par defaut
+// (same-origin) bloquerait les appels de wikiaction.org vers cette API.
+const helmet = require("helmet");
+app.use(helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+    crossOriginEmbedderPolicy: false,
+}));
+
+
 // route imports
 const userRoute = require("./routes/user");
 const projectRoute = require("./routes/project");
