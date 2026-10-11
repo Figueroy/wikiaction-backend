@@ -211,7 +211,7 @@ async function readOneProjectById(req, res) {
             if (!token) return res.status(403).json({ message: "This project is not published" });
             try {
                 const jwt = require('jsonwebtoken');
-                const decoded = jwt.verify(token, process.env.JWTKEY || process.env.JWT_SECRET || 'wikiaction-secret-key-2025');
+                const decoded = jwt.verify(token, process.env.JWTKEY || process.env.JWT_SECRET);
                 if (Number(decoded.id) !== Number(project.userId)) {
                     return res.status(403).json({ message: "This project is not published" });
                 }
@@ -668,7 +668,7 @@ async function getSignerMap(req, res) {
             if (!token) return res.status(403).json({ message: "This project is not published" });
             try {
                 const jwt = require('jsonwebtoken');
-                const decoded = jwt.verify(token, process.env.JWT_SECRET || process.env.JWTKEY || 'wikiaction-secret-key');
+                const decoded = jwt.verify(token, process.env.JWT_SECRET || process.env.JWTKEY);
                 if (Number(decoded.id) !== Number(project.userId)) {
                     return res.status(403).json({ message: "This project is not published" });
                 }
