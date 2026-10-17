@@ -52,11 +52,20 @@ async function assurerTables() {
     );
 }
 
+// ⛔ Sans `type: SELECT`, sequelize.query renvoie [lignes, metadonnees] : lire
+// `rows[0].valeur` donne alors `undefined` et le reglage parait toujours ouvert
+// (constate en production le 2026-10-17 : la bascule semblait sans effet apres
+// l'expiration du cache). Toutes les lectures passent donc par ce helper.
+async function lignes(requete, remplacements) {
+    const r = await sequelize.query(requete, {
+        replacements: remplacements,
+        type: sequelize.QueryTypes.SELECT,
+    });
+    return Array.isArray(r) ? r : [];
+}
+
 async function lire(cle) {
-    const rows = await sequelize.query(
-        `SELECT valeur FROM "Settings" WHERE cle = :cle`,
-        { replacements: { cle } }
-    );
+    const rows = await lignes(`SELECT valeur FROM "Settings" WHERE cle = :cle`, { cle });
     return rows.length ? rows[0].valeur : null;
 }
 
@@ -101,13 +110,13 @@ async function vitrinePublique() {
 /** Etat complet pour le tableau de bord (valeur, date et auteur de la bascule). */
 async function etatVitrine() {
     try {
-        const rows = await sequelize.query(
+        const rows = await lignes(
             `SELECT valeur, maj_le, maj_par FROM "Settings" WHERE cle = :cle`,
-            { replacements: { cle: CLE_VITRINE } }
+            { cle: CLE_VITRINE }
         );
         const r = rows[0] || {};
         return {
-            vitrine_publique: String(r.valeur === undefined ? "true" : r.valeur) !== "false",
+            vitrine_publique: String(r.valeur === undefined || r.valeur === null ? "true" : r.valeur) !== "false",
             maj_le: r.maj_le || null,
             maj_par: r.maj_par || null,
         };
@@ -120,12 +129,11 @@ async function etatVitrine() {
 async function journalVitrine(limite) {
     const n = Math.min(Math.max(parseInt(limite, 10) || 20, 1), 100);
     try {
-        const rows = await sequelize.query(
+        return await lignes(
             `SELECT valeur, par, ip, at FROM "SettingsLog"
              WHERE cle = :cle ORDER BY at DESC LIMIT ${n}`,
-            { replacements: { cle: CLE_VITRINE } }
+            { cle: CLE_VITRINE }
         );
-        return rows;
     } catch (e) {
         return [];
     }

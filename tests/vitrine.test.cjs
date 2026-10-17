@@ -131,6 +131,38 @@ function fauxEchange(headers) {
         verifier("bonne cle : passe", passe && res.code === null);
     }
 
+    console.log("--- lecture de l'etat en base ---");
+    {
+        // Double de la base : reproduit la forme reelle de sequelize.query,
+        // qui renvoie [lignes, metadonnees] quand on ne passe pas `type: SELECT`.
+        // Sans cette precaution le reglage parait toujours ouvert.
+        const cheminModels = require.resolve("../models");
+        require.cache[cheminModels] = {
+            id: cheminModels,
+            filename: cheminModels,
+            loaded: true,
+            exports: {
+                sequelize: {
+                    QueryTypes: { SELECT: "SELECT" },
+                    query: async (sql, opts) => {
+                        const lignes = [
+                            { valeur: "false", maj_le: "2026-10-17T19:24:48.247Z", maj_par: "cle-admin" },
+                        ];
+                        if (opts && opts.type === "SELECT") return lignes;
+                        return [lignes, { command: "SELECT" }];
+                    },
+                },
+            },
+        };
+        delete require.cache[cheminVitrine];
+        const v = require("../helpers/vitrine");
+        const etat = await v.etatVitrine();
+        verifier("etatVitrine lit la valeur false de la base", etat.vitrine_publique === false);
+        verifier("etatVitrine rapporte l'auteur de la bascule", etat.maj_par === "cle-admin");
+        const ouvert = await v.vitrinePublique();
+        verifier("vitrinePublique renvoie false quand la base dit false", ouvert === false);
+    }
+
     console.log(echecs === 0 ? "\nTout est vert." : `\n${echecs} echec(s).`);
     process.exit(echecs === 0 ? 0 : 1);
 })();
