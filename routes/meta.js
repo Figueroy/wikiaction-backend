@@ -237,25 +237,42 @@ router.get("/robots.txt", async (req, res) => {
     } catch (e) {
         ouvert = true;
     }
+    const LANGUES = ["fr", "en", "es", "it", "hi", "de", "ru", "zh", "ar"];
+    // Memes interdictions que le robots.txt du depot (compte, tableau de bord,
+    // edition, profil), avec la variante prefixee par la langue.
+    const chemins = ["/account", "/admin", "/admin/", "/edit/", "/profile"];
+    const prive = [];
+    chemins.forEach((c) => {
+        LANGUES.forEach((lg) => prive.push(`Disallow: /${lg}${c}`));
+        prive.push(`Disallow: ${c}`);
+    });
     const ferme = ouvert
-        ? ""
-        : `Disallow: /projets/
-Disallow: /*/projets/
-Disallow: /projects
-Disallow: /*/projects
-Disallow: /search-actions
-Disallow: /*/search-actions
-`;
-    const robots = `User-agent: *
-Allow: /
-Disallow: /user/
-Disallow: /userAction/
-Disallow: /comments/
-Disallow: /message/
-Disallow: /cronjob/
-${ferme}
-Sitemap: ${BASE_URL}/sitemap.xml
-`;
+        ? []
+        : [
+              "Disallow: /projets/",
+              "Disallow: /*/projets/",
+              "Disallow: /projects",
+              "Disallow: /*/projects",
+              "Disallow: /search-actions",
+              "Disallow: /*/search-actions",
+          ];
+    const robots = [
+        "User-agent: *",
+        "Allow: /",
+        "Disallow: /user/",
+        "Disallow: /userAction/",
+        "Disallow: /comments/",
+        "Disallow: /message/",
+        "Disallow: /cronjob/",
+        ...prive,
+        ...ferme,
+        "",
+        "# Pages internes (contenu non public, charge a la demande)",
+        "Disallow: /pages/",
+        "",
+        `Sitemap: ${BASE_URL}/sitemap.xml`,
+        "",
+    ].join("\n");
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
     res.send(robots);
