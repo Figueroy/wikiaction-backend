@@ -15,4 +15,9 @@ router.get("/bots", checkAdmin, adminController.bots);
 router.get("/stack", checkAdmin, stackController.stack);
 router.get("/host", checkAdmin, hostController.hostInfo);
 
+// Interrupteur « vitrine publique » : lire l'etat, le basculer, relire le journal.
+router.get("/settings", checkAdmin, adminController.lireReglages);
+router.patch("/settings", checkAdmin, adminController.basculerReglages);
+router.get("/settings-log", checkAdmin, adminController.journalReglages);
+
 module.exports = router;

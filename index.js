@@ -31,6 +31,7 @@ const cronJobRoute = require("./routes/cronjob");
 const messageRoute = require("./routes/message");
 const metaRoute = require("./routes/meta");
 const adminRoute = require("./routes/admin");
+const settingsRoute = require("./routes/settings");
 
 // middleware to use everywhere
 app.use(bodyParser.json());
@@ -91,6 +92,15 @@ app.use("/cronjob", cronJobRoute);
 app.use("/message", messageRoute);
 app.use("/meta", metaRoute);
 app.use("/admin", adminRoute);
+app.use("/settings", settingsRoute);
+
+// Table de l'interrupteur « vitrine publique » : creee au demarrage si elle
+// manque. Non bloquant : un incident de base ne doit pas empecher le service
+// de repondre (la vitrine est alors consideree ouverte).
+require("./helpers/vitrine")
+    .assurerTables()
+    .then(() => console.log("Table Settings prete (vitrine publique)"))
+    .catch((e) => console.error("Table Settings :", e.message));
 
 // Vidage automatique de la file des courriels de palier.
 // Le backend s'en charge lui-meme (toutes les 3 min, lot de 5) : le planificateur

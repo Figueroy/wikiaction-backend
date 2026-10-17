@@ -6,6 +6,7 @@
 
 const { sequelize } = require("../models");
 const geoIp = require("../helpers/ipGeo");
+const vitrine = require("../helpers/vitrine");
 
 const DOMAINE_GENERE = "%@wikiaction.org";
 const EQUIPE = ["andre.michelet@gmail.com", "andre.michelet@protonmail.com"];
@@ -283,4 +284,54 @@ async function bots(req, res) {
     }
 }
 
-module.exports = { overview, realUsers, ips, bots };
+/**
+ * GET /admin/settings — etat de la vitrine publique.
+ */
+async function lireReglages(req, res) {
+    try {
+        res.json(await vitrine.etatVitrine());
+    } catch (e) {
+        console.error("[admin] settings:", e.message);
+        res.status(500).json({ error: "Lecture impossible pour le moment." });
+    }
+}
+
+/**
+ * PATCH /admin/settings — bascule la vitrine publique.
+ * Corps attendu : { vitrine_publique: true|false }
+ */
+async function basculerReglages(req, res) {
+    const demande = req.body ? req.body.vitrine_publique : undefined;
+    if (typeof demande !== "boolean") {
+        return res.status(400).json({
+            error: "Corps attendu : { vitrine_publique: true ou false }.",
+        });
+    }
+    try {
+        // L'auteur est la cle d'administration elle-meme : elle n'est jamais
+        // journalisee, seule son origine (IP) l'est.
+        await vitrine.ecrire(vitrine.CLE_VITRINE, demande ? "true" : "false", "cle-admin", req.ip);
+        const etat = await vitrine.etatVitrine();
+        console.log(
+            `[admin] vitrine publique -> ${demande ? "ouverte" : "fermee"} (${req.ip || "ip inconnue"})`
+        );
+        res.json(etat);
+    } catch (e) {
+        console.error("[admin] bascule vitrine:", e.message);
+        res.status(500).json({ error: "Bascule impossible pour le moment." });
+    }
+}
+
+/**
+ * GET /admin/settings-log — dernieres bascules (20 par defaut).
+ */
+async function journalReglages(req, res) {
+    try {
+        res.json({ bascules: await vitrine.journalVitrine(req.query.limite) });
+    } catch (e) {
+        console.error("[admin] journal:", e.message);
+        res.status(500).json({ error: "Lecture impossible pour le moment." });
+    }
+}
+
+module.exports = { overview, realUsers, ips, bots, lireReglages, basculerReglages, journalReglages };

@@ -9,6 +9,11 @@ const { modeDemo, inclureSimules } = require("../helpers/demoMode");
 // et repondait 500 quoi qu'il arrive (avec un createur valide comme sans jeton
 // valide). Elle n'avait donc jamais pu fonctionner.
 const models = require("../models");
+// Verrou de la vitrine : quand elle est fermee, ces routes ne repondent qu'a
+// un appel portant la cle d'administration. Les routes d'une fiche precise
+// (/readOneProjectById/:id, /tree/:id, /threshold/:id, /signerMap/:id) restent
+// ouvertes : c'est le parcours d'arrivee par lien partage.
+const { checkVitrine } = require("../middleware/checkVitrine");
 
 router.post(
     "/createProject",
@@ -30,7 +35,7 @@ router.post(
     checkAuthMiddleware.checkAuth,
     projectController.togglePublished
 );
-router.get("/readAllProjects", projectController.readAllProjects);
+router.get("/readAllProjects", checkVitrine, projectController.readAllProjects);
 router.get("/readOneProjectById/:id", projectController.readOneProjectById);
 router.get(
     "/readProjectsByUserId",
@@ -50,9 +55,9 @@ router.post(
 );
 
 router.get("/signerMap/:id", projectController.getSignerMap);
-router.get("/mapMarkers", projectController.getMapMarkers);
-router.get("/bubbleData", projectController.getBubbleData);
-router.get("/listData", projectController.getListData);
+router.get("/mapMarkers", checkVitrine, projectController.getMapMarkers);
+router.get("/bubbleData", checkVitrine, projectController.getBubbleData);
+router.get("/listData", checkVitrine, projectController.getListData);
 // Reprendre un projet sans porteur (transfert complet au membre connecte).
 router.post("/claim/:id", checkAuthMiddleware.checkAuth, projectController.claimProject);
 router.post("/vote", checkAuthMiddleware.checkAuth, projectController.voteProject);
@@ -202,7 +207,7 @@ router.get("/tree/:id", async (req, res) => {
 router.post("/moveAction", checkAuthMiddleware.checkAuth, projectController.moveActionToProject);
 
 // GET /project/actions/search — Search all actions from published projects
-router.get("/actions/search", projectController.searchActions);
+router.get("/actions/search", checkVitrine, projectController.searchActions);
 
 // POST /project/deleteAction — Delete an action from a project (owner only)
 router.post("/deleteAction", checkAuthMiddleware.checkAuth, projectController.deleteAction);

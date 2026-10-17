@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const db = require("../models");
+const { vitrinePublique } = require("../helpers/vitrine");
 
 const BASE_URL = "https://wikiaction.org";
 const DEFAULT_IMAGE = `${BASE_URL}/og-banner.png`;
@@ -182,11 +183,17 @@ router.get("/home", async (req, res) => {
  */
 router.get("/sitemap.xml", async (req, res) => {
     try {
-        const projects = await db.Project.findAll({
-            where: { isPublished: true },
-            attributes: ["id", "updatedAt"],
-            order: [["updatedAt", "DESC"]],
-        });
+        // Vitrine fermee : aucune fiche projet n'est listee. Sans ce test, le
+        // sitemap continuerait de publier les 106 projets aux moteurs de
+        // recherche meme quand le site ne les montre plus.
+        const ouvert = await vitrinePublique();
+        const projects = ouvert
+            ? await db.Project.findAll({
+                  where: { isPublished: true },
+                  attributes: ["id", "updatedAt"],
+                  order: [["updatedAt", "DESC"]],
+              })
+            : [];
 
         const urls = projects.map(p => `  <url>
     <loc>${BASE_URL}/projets/${p.id}</loc>
@@ -201,12 +208,12 @@ router.get("/sitemap.xml", async (req, res) => {
     <loc>${BASE_URL}</loc>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
-  </url>
+  </url>${ouvert ? `
   <url>
     <loc>${BASE_URL}/projets</loc>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
-  </url>
+  </url>` : ""}
 ${urls}
 </urlset>`;
 
@@ -221,7 +228,24 @@ ${urls}
 /**
  * GET /meta/robots.txt
  */
-router.get("/robots.txt", (req, res) => {
+router.get("/robots.txt", async (req, res) => {
+    // Vitrine fermee : on retire aussi les fiches projet et la recherche de
+    // l'indexation, sinon les moteurs continuent de les proposer.
+    let ouvert = true;
+    try {
+        ouvert = await vitrinePublique();
+    } catch (e) {
+        ouvert = true;
+    }
+    const ferme = ouvert
+        ? ""
+        : `Disallow: /projets/
+Disallow: /*/projets/
+Disallow: /projects
+Disallow: /*/projects
+Disallow: /search-actions
+Disallow: /*/search-actions
+`;
     const robots = `User-agent: *
 Allow: /
 Disallow: /user/
@@ -229,10 +253,11 @@ Disallow: /userAction/
 Disallow: /comments/
 Disallow: /message/
 Disallow: /cronjob/
-
+${ferme}
 Sitemap: ${BASE_URL}/sitemap.xml
 `;
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
     res.send(robots);
 });
 
