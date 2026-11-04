@@ -2,6 +2,8 @@ const express = require("express");
 const router = express.Router();
 const db = require("../models");
 const { vitrinePublique } = require("../helpers/vitrine");
+const { getProjectProgress } = require("../utils/projectThreshold");
+const projectController = require("../controllers/project.controller");
 
 const BASE_URL = "https://wikiaction.org";
 const DEFAULT_IMAGE = `${BASE_URL}/og-banner.png`;
@@ -14,105 +16,129 @@ router.get("/project/:id", async (req, res) => {
     try {
         const project = await db.Project.findByPk(req.params.id, {
             include: [
-                {
-                    model: db.User,
-                    attributes: ["username"],
-                },
-                {
-                    model: db.Action,
-                    attributes: ["id", "title", "peopleNeeded", "peopleThreshold"],
-                },
+                { model: db.User, attributes: ["username"] },
+                { model: db.Action },
             ],
         });
 
         if (!project || !project.isPublished) {
-            return res.status(404).send("<html><body><h1>Project not found</h1></body></html>");
+            return res.status(404).send('<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Projet introuvable</title></head><body><h1>Projet introuvable</h1><p><a href="' + BASE_URL + '/fr/">Retour a l\'accueil Wikiaction</a></p></body></html>');
         }
 
-        // Count total engaged users across all actions
-        let totalEngaged = 0;
-        let totalNeeded = 0;
-        if (project.Actions && project.Actions.length > 0) {
-            const actionIds = project.Actions.map(a => a.id);
-            const engagements = await db.UserAction.count({
-                where: { actionId: actionIds },
+        const actions = project.Actions || [];
+        const parAction = new Map(actions.map(function (a) { return [a.id, a]; }));
+
+        // Engagements par action. On ne garde QUE le nombre : jamais l'identite,
+        // le courriel ni la moindre donnee d'un participant.
+        const engagements = new Map();
+        if (actions.length) {
+            const uas = await db.UserAction.findAll({
+                attributes: ["actionId", "quantity"],
+                where: { actionId: actions.map(function (a) { return a.id; }) },
+                raw: true,
             });
-            totalEngaged = engagements;
-            totalNeeded = project.Actions.reduce((sum, a) => sum + (a.peopleNeeded || 0), 0);
+            uas.forEach(function (ua) {
+                const a = parAction.get(ua.actionId);
+                const inc = a && a.engagementUnit ? (ua.quantity || 1) : 1;
+                engagements.set(ua.actionId, (engagements.get(ua.actionId) || 0) + inc);
+            });
         }
 
+        // Seuil et engages de la BRANCHE (projet + sous-projets) : meme utilitaire
+        // que l'endpoint /project/threshold/:id, donc memes chiffres que le site.
+        let branche = { threshold: 0, engaged: 0, percentage: 0 };
+        try { branche = await getProjectProgress(project.id); } catch (e) { branche = { threshold: 0, engaged: 0, percentage: 0 }; }
+
+        const enfants = await db.Project.findAll({
+            where: { parentProjectId: project.id, isPublished: true },
+            attributes: ["id", "title"],
+        });
+
+        const porteur = project.User ? project.User.username : "Anonyme";
         const title = project.title;
-        const description = (project.description || "").substring(0, 200);
-        const creator = project.User ? project.User.username : "Anonyme";
-        const engagementText = totalEngaged > 0
-            ? ` — ${totalEngaged} engagé(s) sur ${totalNeeded} nécessaire(s)`
-            : "";
-        const ogDescription = `${description}${engagementText}`;
-        const projectUrl = `${BASE_URL}/projets/${project.id}`;
+        const description = (project.description || "").replace(/\s+/g, " ").substring(0, 300);
+        const projectUrl = lienProjet(project.id);
 
-        const html = `<!DOCTYPE html>
-<html lang="fr">
-<head>
-    <meta charset="UTF-8">
-    <title>${escapeHtml(title)} — Wikiaction</title>
-    <meta name="description" content="${escapeAttr(ogDescription)}">
+        const jsonld = {
+            "@context": "https://schema.org",
+            "@type": "Project",
+            name: title,
+            description: project.description || "",
+            url: projectUrl,
+            image: DEFAULT_IMAGE,
+            creator: { "@type": "Person", name: porteur },
+            dateCreated: project.createdAt,
+            location: project.location || "",
+        };
 
-    <!-- Open Graph -->
-    <meta property="og:type" content="website">
-    <meta property="og:title" content="${escapeAttr(title)}">
-    <meta property="og:description" content="${escapeAttr(ogDescription)}">
-    <meta property="og:url" content="${projectUrl}">
-    <meta property="og:image" content="${DEFAULT_IMAGE}">
-    <meta property="og:site_name" content="Wikiaction">
-    <meta property="og:locale" content="fr_FR">
+        const dates = [];
+        if (project.start) dates.push("du " + dateFr(project.start));
+        if (project.end) dates.push((project.start ? "au " : "jusqu'au ") + dateFr(project.end));
 
-    <!-- Twitter Card -->
-    <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="${escapeAttr(title)}">
-    <meta name="twitter:description" content="${escapeAttr(ogDescription)}">
-    <meta name="twitter:image" content="${DEFAULT_IMAGE}">
+        const etatSeuil = branche.threshold > 0
+            ? Math.min(100, Math.round(branche.engaged / branche.threshold * 100))
+            : 0;
 
-    <!-- JSON-LD Structured Data -->
-    <script type="application/ld+json">
-    ${JSON.stringify({
-        "@context": "https://schema.org",
-        "@type": "Project",
-        "name": title,
-        "description": project.description || "",
-        "url": projectUrl,
-        "image": DEFAULT_IMAGE,
-        "creator": {
-            "@type": "Person",
-            "name": creator,
-        },
-        "dateCreated": project.createdAt,
-        "location": project.location || "",
-    }, null, 2)}
-    </script>
+        let corps = '<h1>' + escapeHtml(title) + '</h1>\n';
+        corps += '<p class="meta">Porteur : ' + escapeHtml(porteur) + '</p>\n';
+        corps += '<p class="meta">Statut : ' + (project.isLaunched ? "lance" : "en mobilisation") + '</p>\n';
+        corps += '<p class="meta">Portee : ' + escapeHtml(porteeFr(project.scope))
+            + (project.location ? ' - Lieu : ' + escapeHtml(project.location) : "") + '</p>\n';
+        if (dates.length) corps += '<p class="meta">Dates : ' + escapeHtml(dates.join(" ")) + '</p>\n';
+        corps += '<p class="meta">Cree le ' + escapeHtml(dateFr(project.createdAt)) + '</p>\n';
 
-    <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 2em auto; padding: 0 1em; color: #333; }
-        h1 { color: #1a1a2e; }
-        .meta { color: #666; font-size: 0.9em; }
-        .engage-bar { background: #f0f0f0; border-radius: 8px; padding: 1em; margin-top: 1em; }
-        .bar { background: #e0e0e0; border-radius: 4px; height: 8px; margin-top: 0.5em; overflow: hidden; }
-        .bar-fill { background: #c8a951; height: 100%; border-radius: 4px; }
-    </style>
-</head>
-<body>
-    <h1>${escapeHtml(title)}</h1>
-    <p class="meta">Par ${escapeHtml(creator)}${project.location ? " — " + escapeHtml(project.location) : ""}</p>
-    <p>${escapeHtml(project.description || "")}</p>
-    ${totalNeeded > 0 ? `
-    <div class="engage-bar">
-        <strong>${totalEngaged}</strong> engagé(s) sur <strong>${totalNeeded}</strong>
-        <div class="bar"><div class="bar-fill" style="width: ${Math.min(100, Math.round(totalEngaged / totalNeeded * 100))}%"></div></div>
-    </div>` : ""}
-    <p><a href="${projectUrl}">Voir le projet sur Wikiaction →</a></p>
-</body>
-</html>`;
+        corps += '<div class="engage"><strong>' + branche.engaged + '</strong> engage(s) sur <strong>'
+            + branche.threshold + '</strong> necessaire(s)'
+            + (enfants.length ? " (projet et sous-projets confondus)" : "")
+            + '<div class="bar"><i style="width:' + etatSeuil + '%"></i></div>'
+            + '<p class="meta">Seuil d\'efficacite atteint : ' + etatSeuil + ' %</p></div>\n';
+
+        if (project.description) corps += '<h2>Probleme identifie</h2>\n' + proseFr(project.description) + '\n';
+        if (project.solution) corps += '<h2>Solution proposee</h2>\n' + proseFr(project.solution) + '\n';
+        if (project.mobilization) corps += '<h2>Methode de calcul du seuil</h2>\n' + proseFr(project.mobilization) + '\n';
+
+        corps += '<h2>Actions (' + actions.length + ')</h2>\n';
+        if (!actions.length) {
+            corps += '<p>Aucune action publique pour ce projet.</p>\n';
+        }
+        actions.forEach(function (a) {
+            const eng = engagements.get(a.id) || 0;
+            const seuil = a.peopleNeeded || 0;
+            corps += '<div class="act">\n<h3>' + escapeHtml(a.title) + '</h3>\n';
+            if (a.contains) corps += proseFr(a.contains) + '\n';
+            corps += '<p class="kv">Participation : ' + eng + ' / ' + seuil
+                + (a.engagementUnit ? ' ' + escapeHtml(a.engagementUnit) : "")
+                + (a.maxPerPerson ? ' (max ' + a.maxPerPerson + ' par personne)' : "") + '</p>\n';
+            const freq = frequenceFr(a);
+            if (freq) corps += '<p class="kv">Frequence : ' + escapeHtml(freq) + '</p>\n';
+            const ech = dateFr(a.end) || dateFr(a.start);
+            if (ech) corps += '<p class="kv">Echeance : ' + escapeHtml(ech) + '</p>\n';
+            const lieu = [a.actionLocation, a.actionAddress].filter(Boolean).join(" - ");
+            if (lieu) corps += '<p class="kv">Lieu : ' + escapeHtml(lieu) + '</p>\n';
+            if (a.skills && (Array.isArray(a.skills) ? a.skills.length : true)) {
+                const sk = Array.isArray(a.skills) ? a.skills.join(", ") : String(a.skills);
+                if (sk) corps += '<p class="kv">Competences requises : ' + escapeHtml(sk) + '</p>\n';
+            }
+            corps += '<p class="kv">Remuneration : ' + (a.isPaid ? "oui" : "non")
+                + (a.isPaid && a.payDescription ? " - " + escapeHtml(a.payDescription) : "") + '</p>\n';
+            corps += '</div>\n';
+        });
+
+        if (enfants.length) {
+            corps += '<h2>Sous-projets (' + enfants.length + ')</h2>\n<ul>\n';
+            enfants.forEach(function (e) {
+                corps += '<li><a href="' + lienProjet(e.id) + '">' + escapeHtml(e.title) + '</a></li>\n';
+            });
+            corps += '</ul>\n';
+        }
+
+        corps += '<p><a href="' + projectUrl + '">Voir le projet sur Wikiaction</a></p>\n';
+        corps += '<p><a href="' + BASE_URL + '/fr/projects">Explorer tous les projets</a></p>\n';
+
+        const html = enteteHtml(title + " - Wikiaction", description || title, projectUrl, jsonld) + corps + '</body>\n</html>';
 
         res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("Cache-Control", "public, max-age=300");
         res.send(html);
     } catch (err) {
         console.error("Meta project error:", err);
@@ -127,52 +153,96 @@ router.get("/project/:id", async (req, res) => {
 router.get("/home", async (req, res) => {
     try {
         const projectCount = await db.Project.count({ where: { isPublished: true } });
+        const title = "Wikiaction - Plateforme d'actions collectives";
+        const description = "Rejoignez " + projectCount + " projets d'action collective. Engagez-vous concretement pour transformer votre communaute.";
 
-        const title = "Wikiaction — Plateforme d'actions collectives";
-        const description = `Rejoignez ${projectCount} projets d'action collective. Engagez-vous concrètement pour transformer votre communauté.`;
+        let corps = '<h1>' + escapeHtml(title) + '</h1>\n<p>' + escapeHtml(description) + '</p>\n';
 
-        const html = `<!DOCTYPE html>
-<html lang="fr">
-<head>
-    <meta charset="UTF-8">
-    <title>${escapeHtml(title)}</title>
-    <meta name="description" content="${escapeAttr(description)}">
+        let ouvert = true;
+        try { ouvert = await vitrinePublique(); } catch (e) { ouvert = true; }
 
-    <meta property="og:type" content="website">
-    <meta property="og:title" content="${escapeAttr(title)}">
-    <meta property="og:description" content="${escapeAttr(description)}">
-    <meta property="og:url" content="${BASE_URL}">
-    <meta property="og:image" content="${DEFAULT_IMAGE}">
-    <meta property="og:site_name" content="Wikiaction">
-    <meta property="og:locale" content="fr_FR">
+        if (ouvert) {
+            try {
+                const data = await donneesBulles();
+                const liste = (data && (data.projects || data.allProjects)) || [];
+                const vedettes = selectionVedettes(liste, 21);
+                corps += '<h2>Projets mis en avant (' + vedettes.length + ')</h2>\n<ul>\n';
+                vedettes.forEach(function (p) {
+                    corps += '<li><a href="' + lienProjet(p.id) + '">' + escapeHtml(p.title) + '</a> - '
+                        + p.signers + ' engage(s) sur ' + p.needed + '</li>\n';
+                });
+                corps += '</ul>\n';
+            } catch (e) {
+                console.error("Meta home : donnees de bulles indisponibles", e);
+            }
+            corps += '<p><a href="' + BASE_URL + '/fr/projects">Explorer les ' + projectCount + ' projets</a></p>\n';
+        } else {
+            corps += '<p>Le catalogue des projets est momentanement ferme.</p>\n';
+        }
 
-    <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="${escapeAttr(title)}">
-    <meta name="twitter:description" content="${escapeAttr(description)}">
-    <meta name="twitter:image" content="${DEFAULT_IMAGE}">
-
-    <script type="application/ld+json">
-    ${JSON.stringify({
-        "@context": "https://schema.org",
-        "@type": "Organization",
-        "name": "Wikiaction",
-        "url": BASE_URL,
-        "description": description,
-        "logo": DEFAULT_IMAGE,
-    })}
-    </script>
-</head>
-<body>
-    <h1>${escapeHtml(title)}</h1>
-    <p>${escapeAttr(description)}</p>
-    <p><a href="${BASE_URL}">Découvrir les projets →</a></p>
-</body>
-</html>`;
+        const jsonld = {
+            "@context": "https://schema.org",
+            "@type": "Organization",
+            name: "Wikiaction",
+            url: BASE_URL,
+            description: description,
+            logo: DEFAULT_IMAGE,
+        };
+        const html = enteteHtml(title, description, BASE_URL + "/fr/", jsonld) + corps + '</body>\n</html>';
 
         res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("Cache-Control", "public, max-age=300");
         res.send(html);
     } catch (err) {
         console.error("Meta home error:", err);
+        res.status(500).send("<html><body><h1>Error</h1></body></html>");
+    }
+});
+
+/**
+ * GET /meta/explorer
+ * Liste pre-rendue de TOUS les projets publies : titre, lien, engages / seuil.
+ * Memes chiffres que le graphique d'accueil (agregation de branche + plafond).
+ */
+router.get("/explorer", async (req, res) => {
+    try {
+        const ouvert = await vitrinePublique();
+        const title = "Explorer les projets - Wikiaction";
+        let corps = '<h1>Explorer les projets</h1>\n';
+
+        if (!ouvert) {
+            corps += '<p>Le catalogue des projets est momentanement ferme.</p>\n';
+        } else {
+            const data = await donneesBulles();
+            const liste = (data && (data.projects || data.allProjects)) || [];
+            const arbre = arbreBulles(liste);
+            const lignes = liste.map(function (p) {
+                const roll = arbre.calcul(p.id);
+                const ratio = roll.needed > 0 ? Math.min(1, roll.signers / roll.needed) : 0;
+                return { id: p.id, title: titreDe(p, "fr"), signers: roll.signers, needed: roll.needed, ratio: ratio, isLaunched: p.isLaunched };
+            }).sort(function (a, b) {
+                if (a.ratio !== b.ratio) return b.ratio - a.ratio;
+                return String(a.title).localeCompare(String(b.title), "fr");
+            });
+
+            corps += '<p>' + lignes.length + ' projets publies.</p>\n<ul>\n';
+            lignes.forEach(function (p) {
+                corps += '<li><a href="' + lienProjet(p.id) + '">' + escapeHtml(p.title) + '</a> - '
+                    + p.signers + ' engage(s) sur ' + p.needed
+                    + (p.isLaunched ? ' (lance)' : "") + '</li>\n';
+            });
+            corps += '</ul>\n';
+        }
+
+        const description = "Liste complete des projets publies sur Wikiaction, avec le nombre d'engages et le seuil de chaque projet.";
+        const html = enteteHtml(title, description, BASE_URL + "/fr/projects", null) + corps
+            + '<p><a href="' + BASE_URL + '/fr/">Retour a l\'accueil</a></p>\n</body>\n</html>';
+
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("Cache-Control", "public, max-age=300");
+        res.send(html);
+    } catch (err) {
+        console.error("Meta explorer error:", err);
         res.status(500).send("<html><body><h1>Error</h1></body></html>");
     }
 });
@@ -277,6 +347,172 @@ router.get("/robots.txt", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.send(robots);
 });
+
+/* ---------------------------------------------------------------------------
+ * Rendu des pages pre-rendues (lecteurs sans JavaScript : agents IA, apercus).
+ * Aucune donnee privee n'est rendue : jamais de courriel, de message, ni
+ * d'identifiant de compte. Seuls le nom public du porteur et les chiffres
+ * d'engagement sont repris.
+ * ------------------------------------------------------------------------- */
+
+// Meme plafond d'affichage que le frontend (core.js, PLAFOND_TEST_SEUIL) : sur
+// wikiaction.org la jauge ne montre jamais plus de 3 % du seuil, pour ne pas
+// laisser croire a une mobilisation reelle. Le pre-rendu applique la meme regle
+// que la page visible, sinon les deux chiffres se contrediraient.
+const PLAFOND_TEST_SEUIL = 0.03;
+function plafondTest(n, needed) {
+    const seuil = needed || 0;
+    if (seuil <= 0) return n;
+    return Math.min(n, Math.floor(PLAFOND_TEST_SEUIL * seuil));
+}
+
+const SCOPES_FR = { local: "Local", regional: "Regional", national: "National", international: "International", mondiale: "Mondial" };
+function porteeFr(scope) {
+    if (!scope) return "Local";
+    const s = String(scope).replace(/e$/, "");
+    return SCOPES_FR[s] || SCOPES_FR[scope] || String(scope);
+}
+
+const JOURS_FR = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+const CODE_JOUR = { mon: "lundi", tue: "mardi", wed: "mercredi", thu: "jeudi", fri: "vendredi", sat: "samedi", sun: "dimanche" };
+function joursFr(v) {
+    if (!v) return null;
+    const arr = (Array.isArray(v) ? v : String(v).split(",")).map((x) => String(x).trim()).filter(Boolean);
+    const out = [];
+    for (const x of arr) {
+        if (/^\d+$/.test(x)) { const n = parseInt(x, 10); if (n >= 1 && n <= 7) out.push(JOURS_FR[n % 7]); }
+        else if (CODE_JOUR[x.toLowerCase()]) out.push(CODE_JOUR[x.toLowerCase()]);
+    }
+    return out.length ? Array.from(new Set(out)).join(", ") : null;
+}
+function frequenceFr(a) {
+    if (a.actionType === "one-time") return "Ponctuelle";
+    if (a.actionType === "ongoing") return "Continue, toute l'annee";
+    if (a.actionType === "repeated") { const j = joursFr(a.actionDays); return j ? "Recurrente - " + j : "Recurrente"; }
+    return null;
+}
+function dateFr(v) {
+    if (!v) return null;
+    const m = String(v).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? m[3] + "/" + m[2] + "/" + m[1] : String(v).slice(0, 10);
+}
+function lienProjet(id) { return BASE_URL + "/fr/projets/" + id; }
+function proseFr(txt) {
+    if (!txt) return "";
+    return String(txt).trim().split(/\n{2,}/).map(function (bloc) {
+        return "<p>" + escapeHtml(bloc).replace(/\n/g, "<br>") + "</p>";
+    }).join("\n");
+}
+const STYLE_PAGE = [
+    "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:760px;margin:2em auto;padding:0 1em;color:#222;line-height:1.55}",
+    "h1{color:#1a1a2e;font-size:1.5rem}h2{color:#1a1a2e;font-size:1.1rem;margin-top:1.8em}h3{font-size:1rem;margin:.1em 0 .3em}",
+    ".meta{color:#666;font-size:.9rem;margin:.2em 0}",
+    ".engage{background:#f4f4f4;border-radius:8px;padding:.8em 1em;margin:1em 0}",
+    ".bar{background:#e0e0e0;border-radius:4px;height:8px;overflow:hidden;margin-top:.4em}.bar>i{display:block;background:#c8a951;height:100%}",
+    ".act{border-left:3px solid #c8a951;padding-left:.9em;margin:1.2em 0}",
+    "ul{padding-left:1.3em}li{margin:.25em 0}",
+    ".kv{margin:.15em 0;font-size:.92rem}",
+].join("")
+
+/* ---------------------------------------------------------------------------
+ * Donnees du graphique a bulles (meme source que l'accueil) et agregation de
+ * branche, fideles a getRollupThreshold + plafondTest du frontend.
+ * ------------------------------------------------------------------------- */
+function donneesBulles() {
+    return new Promise(function (resolve, reject) {
+        const fauxRes = {
+            json: function (d) { resolve(d); },
+            status: function () { return fauxRes; },
+            send: function (d) { resolve(d); },
+        };
+        try {
+            Promise.resolve(projectController.getBubbleData({ query: {} }, fauxRes)).catch(reject);
+        } catch (e) { reject(e); }
+    });
+}
+
+function arbreBulles(liste) {
+    const index = new Map(liste.map(function (p) { return [p.id, p]; }));
+    const enfants = new Map();
+    liste.forEach(function (p) {
+        if (!p.parentProjectId) return;
+        if (!enfants.has(p.parentProjectId)) enfants.set(p.parentProjectId, []);
+        enfants.get(p.parentProjectId).push(p.id);
+    });
+    const memo = new Map();
+    function calcul(id, vus) {
+        if (memo.has(id)) return memo.get(id);
+        const p = index.get(id);
+        if (!p) return { signers: 0, needed: 0 };
+        vus = vus || new Set();
+        if (vus.has(id)) return { signers: 0, needed: 0 };
+        vus.add(id);
+        let needed = p.needed || 0, signers = p.signers || 0;
+        (enfants.get(id) || []).forEach(function (c) {
+            const r = calcul(c, vus);
+            needed += r.needed; signers += r.signers;
+        });
+        const out = { signers: plafondTest(signers, needed), needed: needed };
+        memo.set(id, out);
+        return out;
+    }
+    return { racines: liste.filter(function (p) { return !p.parentProjectId; }), calcul: calcul, index: index };
+}
+
+function titreDe(p, langue) {
+    if (p.translations && p.translations[langue] && p.translations[langue].title) return p.translations[langue].title;
+    return p.title;
+}
+
+/* Meme selection que le graphique d'accueil (bubbles.js) : 21 projets au plus,
+ * parmi les racines en mobilisation (ratio < 1) : 11 plus recents, puis les 5
+ * plus proches du seuil, puis les 5 plus engages. */
+function selectionVedettes(liste, maxi) {
+    maxi = maxi || 21;
+    const arbre = arbreBulles(liste);
+    const stats = arbre.racines.map(function (p) {
+        const roll = arbre.calcul(p.id);
+        const ratio = roll.needed > 0 ? Math.min(1, roll.signers / roll.needed) : 0.5;
+        return { id: p.id, title: titreDe(p, "fr"), signers: roll.signers, needed: roll.needed, ratio: ratio, createdAt: p.createdAt || "" };
+    }).filter(function (s) { return s.ratio < 1; });
+
+    const dernierN = Math.round(maxi * 11 / 21);
+    const procheN = Math.round(maxi * 16 / 21);
+    const choisis = [], vus = new Set();
+    function ajouter(p) { if (!vus.has(p.id)) { vus.add(p.id); choisis.push(p); } }
+
+    stats.slice().sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); })
+        .slice(0, dernierN).forEach(ajouter);
+    stats.filter(function (p) { return !vus.has(p.id); })
+        .sort(function (a, b) { return Math.abs(1 - a.ratio) - Math.abs(1 - b.ratio); })
+        .forEach(function (p) { if (choisis.length < procheN) ajouter(p); });
+    stats.filter(function (p) { return !vus.has(p.id); })
+        .sort(function (a, b) { return b.signers - a.signers; })
+        .forEach(function (p) { if (choisis.length < maxi) ajouter(p); });
+    return choisis;
+}
+
+function enteteHtml(titre, description, url, jsonld) {
+    return '<!DOCTYPE html>\n<html lang="fr">\n<head>\n'
+        + '    <meta charset="UTF-8">\n'
+        + '    <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        + '    <title>' + escapeHtml(titre) + '</title>\n'
+        + '    <meta name="description" content="' + escapeAttr(description) + '">\n'
+        + '    <link rel="canonical" href="' + url + '">\n'
+        + '    <meta property="og:type" content="website">\n'
+        + '    <meta property="og:title" content="' + escapeAttr(titre) + '">\n'
+        + '    <meta property="og:description" content="' + escapeAttr(description) + '">\n'
+        + '    <meta property="og:url" content="' + url + '">\n'
+        + '    <meta property="og:image" content="' + DEFAULT_IMAGE + '">\n'
+        + '    <meta property="og:site_name" content="Wikiaction">\n'
+        + '    <meta property="og:locale" content="fr_FR">\n'
+        + '    <meta name="twitter:card" content="summary_large_image">\n'
+        + '    <meta name="twitter:title" content="' + escapeAttr(titre) + '">\n'
+        + '    <meta name="twitter:description" content="' + escapeAttr(description) + '">\n'
+        + '    <meta name="twitter:image" content="' + DEFAULT_IMAGE + '">\n'
+        + (jsonld ? '    <script type="application/ld+json">\n    ' + JSON.stringify(jsonld, null, 2) + '\n    </script>\n' : '')
+        + '    <style>' + STYLE_PAGE + '</style>\n</head>\n<body>\n';
+}
 
 function escapeHtml(str) {
     if (!str) return "";
