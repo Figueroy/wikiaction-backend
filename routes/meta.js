@@ -34,7 +34,8 @@ router.get("/project/:id", async (req, res) => {
         // donnee d'un participant.
         let parActions = [];
         try { parActions = await getActionsProgress(project.id); } catch (e) { parActions = []; }
-        const engagements = new Map(parActions.map(function (r) { return [r.id, r.engaged || 0]; }));
+        // getActionsProgress renvoie un OBJET {actions:[...]}, pas un tableau.
+        const engagements = new Map(((parActions && parActions.actions) || []).map(function (r) { return [r.id, r.engaged || 0]; }));
 
         // Seuil et engages de la BRANCHE (projet + sous-projets) : meme utilitaire
         // que l'endpoint /project/threshold/:id, donc memes chiffres que le site.
