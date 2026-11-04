@@ -2,7 +2,7 @@ const express = require("express");
 const router = express.Router();
 const db = require("../models");
 const { vitrinePublique } = require("../helpers/vitrine");
-const { getProjectProgress } = require("../utils/projectThreshold");
+const { getProjectProgress, getActionsProgress } = require("../utils/projectThreshold");
 const projectController = require("../controllers/project.controller");
 
 const BASE_URL = "https://wikiaction.org";
@@ -26,23 +26,15 @@ router.get("/project/:id", async (req, res) => {
         }
 
         const actions = project.Actions || [];
-        const parAction = new Map(actions.map(function (a) { return [a.id, a]; }));
 
-        // Engagements par action. On ne garde QUE le nombre : jamais l'identite,
-        // le courriel ni la moindre donnee d'un participant.
-        const engagements = new Map();
-        if (actions.length) {
-            const uas = await db.UserAction.findAll({
-                attributes: ["actionId", "quantity"],
-                where: { actionId: actions.map(function (a) { return a.id; }) },
-                raw: true,
-            });
-            uas.forEach(function (ua) {
-                const a = parAction.get(ua.actionId);
-                const inc = a && a.engagementUnit ? (ua.quantity || 1) : 1;
-                engagements.set(ua.actionId, (engagements.get(ua.actionId) || 0) + inc);
-            });
-        }
+        // Engagements par action : MEME regle que le reste du site (engagements non
+        // verifies et comptes du jeu de donnees ecartes, politique d'agent
+        // appliquee) — sinon le detail par action contredirait le seuil du projet.
+        // On ne garde QUE le nombre : jamais l'identite, le courriel ni la moindre
+        // donnee d'un participant.
+        let parActions = [];
+        try { parActions = await getActionsProgress(project.id); } catch (e) { parActions = []; }
+        const engagements = new Map(parActions.map(function (r) { return [r.id, r.engaged || 0]; }));
 
         // Seuil et engages de la BRANCHE (projet + sous-projets) : meme utilitaire
         // que l'endpoint /project/threshold/:id, donc memes chiffres que le site.
@@ -113,7 +105,7 @@ router.get("/project/:id", async (req, res) => {
             if (freq) corps += '<p class="kv">Frequence : ' + escapeHtml(freq) + '</p>\n';
             const ech = dateFr(a.end) || dateFr(a.start);
             if (ech) corps += '<p class="kv">Echeance : ' + escapeHtml(ech) + '</p>\n';
-            const lieu = [a.actionLocation, a.actionAddress].filter(Boolean).join(" - ");
+            const lieu = lieuFr(a);
             if (lieu) corps += '<p class="kv">Lieu : ' + escapeHtml(lieu) + '</p>\n';
             if (a.skills && (Array.isArray(a.skills) ? a.skills.length : true)) {
                 const sk = Array.isArray(a.skills) ? a.skills.join(", ") : String(a.skills);
@@ -393,15 +385,36 @@ function frequenceFr(a) {
 }
 function dateFr(v) {
     if (!v) return null;
-    const m = String(v).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    return m ? m[3] + "/" + m[2] + "/" + m[1] : String(v).slice(0, 10);
+    // Sequelize renvoie un objet Date : String(Date) donne « Mon Aug 17 2026 »,
+    // pas une date ISO. On normalise avant de formater.
+    const s = (v instanceof Date) ? v.toISOString() : String(v);
+    const m = s.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? m[3] + "/" + m[2] + "/" + m[1] : s.slice(0, 10);
+}
+
+// Libelles des types de lieu d'une action (valeurs telles que stockees).
+const LIEUX_FR = { online: "En ligne", public: "Lieu public", home: "A domicile", physical: "Sur place" };
+function lieuFr(a) {
+    const t = a.actionLocation ? (LIEUX_FR[String(a.actionLocation).toLowerCase()] || String(a.actionLocation)) : "";
+    const adr = a.actionAddress ? String(a.actionAddress) : "";
+    return [t, adr].filter(Boolean).join(" - ");
+}
+
+// Markdown tres leger, applique APRES echappement : gras et liens http(s).
+function mdLeger(s) {
+    return s
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>');
 }
 function lienProjet(id) { return BASE_URL + "/fr/projets/" + id; }
 function proseFr(txt) {
     if (!txt) return "";
-    return String(txt).trim().split(/\n{2,}/).map(function (bloc) {
-        return "<p>" + escapeHtml(bloc).replace(/\n/g, "<br>") + "</p>";
-    }).join("\n");
+    return String(txt).trim().split(/\n{2,}/)
+        .map(function (b) { return b.trim(); })
+        .filter(function (b) { return b && !/^-{3,}$/.test(b); })
+        .map(function (bloc) {
+            return "<p>" + mdLeger(escapeHtml(bloc)).replace(/\n/g, "<br>") + "</p>";
+        }).join("\n");
 }
 const STYLE_PAGE = [
     "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:760px;margin:2em auto;padding:0 1em;color:#222;line-height:1.55}",
