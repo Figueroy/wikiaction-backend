@@ -2,7 +2,7 @@ const express = require("express");
 const router = express.Router();
 const db = require("../models");
 const { vitrinePublique } = require("../helpers/vitrine");
-const { getProjectProgress, getActionsProgress } = require("../utils/projectThreshold");
+const { compteSelonPolitique } = require("../helpers/agents");
 const projectController = require("../controllers/project.controller");
 
 const BASE_URL = "https://wikiaction.org";
@@ -32,15 +32,22 @@ router.get("/project/:id", async (req, res) => {
         // appliquee) — sinon le detail par action contredirait le seuil du projet.
         // On ne garde QUE le nombre : jamais l'identite, le courriel ni la moindre
         // donnee d'un participant.
-        let parActions = [];
-        try { parActions = await getActionsProgress(project.id); } catch (e) { parActions = []; }
-        // getActionsProgress renvoie un OBJET {actions:[...]}, pas un tableau.
-        const engagements = new Map(((parActions && parActions.actions) || []).map(function (r) { return [r.id, r.engaged || 0]; }));
+        const engagements = await engagementsBulles(actions);
 
         // Seuil et engages de la BRANCHE (projet + sous-projets) : meme utilitaire
         // que l'endpoint /project/threshold/:id, donc memes chiffres que le site.
-        let branche = { threshold: 0, engaged: 0, percentage: 0 };
-        try { branche = await getProjectProgress(project.id); } catch (e) { branche = { threshold: 0, engaged: 0, percentage: 0 }; }
+        // Totaux de la BRANCHE (projet + sous-projets) : memes donnees que le
+        // graphique d'accueil et la page Explorer, donc une seule regle de
+        // comptage pour tout le site.
+        let branche = { signers: 0, needed: 0 };
+        try {
+            const data = await donneesBulles();
+            const liste = (data && (data.projects || data.allProjects)) || [];
+            const arbre = arbreBulles(liste);
+            branche = arbre.index.has(project.id) ? arbre.calcul(project.id) : { signers: 0, needed: 0 };
+        } catch (e) {
+            branche = { signers: 0, needed: 0 };
+        }
 
         const enfants = await db.Project.findAll({
             where: { parentProjectId: project.id, isPublished: true },
@@ -68,8 +75,8 @@ router.get("/project/:id", async (req, res) => {
         if (project.start) dates.push("du " + dateFr(project.start));
         if (project.end) dates.push((project.start ? "au " : "jusqu'au ") + dateFr(project.end));
 
-        const etatSeuil = branche.threshold > 0
-            ? Math.min(100, Math.round(branche.engaged / branche.threshold * 100))
+        const etatSeuil = branche.needed > 0
+            ? Math.min(100, Math.round(branche.signers / branche.needed * 100))
             : 0;
 
         let corps = '<h1>' + escapeHtml(title) + '</h1>\n';
@@ -80,8 +87,8 @@ router.get("/project/:id", async (req, res) => {
         if (dates.length) corps += '<p class="meta">Dates : ' + escapeHtml(dates.join(" ")) + '</p>\n';
         corps += '<p class="meta">Cree le ' + escapeHtml(dateFr(project.createdAt)) + '</p>\n';
 
-        corps += '<div class="engage"><strong>' + branche.engaged + '</strong> engage(s) sur <strong>'
-            + branche.threshold + '</strong> necessaire(s)'
+        corps += '<div class="engage"><strong>' + branche.signers + '</strong> engage(s) sur <strong>'
+            + branche.needed + '</strong> necessaire(s)'
             + (enfants.length ? " (projet et sous-projets confondus)" : "")
             + '<div class="bar"><i style="width:' + etatSeuil + '%"></i></div>'
             + '<p class="meta">Seuil d\'efficacite atteint : ' + etatSeuil + ' %</p></div>\n';
@@ -432,6 +439,55 @@ const STYLE_PAGE = [
  * Donnees du graphique a bulles (meme source que l'accueil) et agregation de
  * branche, fideles a getRollupThreshold + plafondTest du frontend.
  * ------------------------------------------------------------------------- */
+/**
+ * Nombre d'engages RETENU par action, avec EXACTEMENT la regle du site
+ * (celle de /project/bubbleData et /project/listData) : engagements des adresses
+ * non verifiees ecartes, comptes du jeu de donnees ecartes, et politique d'agent
+ * de chaque action appliquee. On ne renvoie que des NOMBRES : jamais l'identite,
+ * le courriel ni la moindre donnee d'un participant.
+ */
+async function engagementsBulles(actions) {
+    const out = new Map();
+    if (!actions || !actions.length) return out;
+    const S = db.sequelize;
+    const LITT_LIVRABLE = S.literal('("UserAction"."livrable" IS NOT NULL AND btrim("UserAction"."livrable") <> \'\')');
+    let rows = [];
+    try {
+        rows = await db.UserAction.findAll({
+            attributes: [
+                "actionId",
+                [S.literal('"User"."isBot"'), "estAgent"],
+                [LITT_LIVRABLE, "aUnLivrable"],
+                [S.fn("COUNT", S.literal("*")), "cnt"],
+                [S.fn("SUM", S.fn("COALESCE", S.fn("NULLIF", S.col("quantity"), 0), 1)), "qty"],
+            ],
+            include: [{ model: db.User, attributes: [], required: true, where: { emailVerified: true, simule: false } }],
+            where: { actionId: actions.map(function (a) { return a.id; }) },
+            group: ["actionId", S.literal('"User"."isBot"'), LITT_LIVRABLE],
+            raw: true,
+        });
+    } catch (e) {
+        rows = [];
+    }
+    const comptes = new Map();
+    rows.forEach(function (r) {
+        const cur = comptes.get(r.actionId) || { humains: 0, qtyHumains: 0, agentsAvec: 0, qtyAgentsAvec: 0, agentsSans: 0 };
+        const cnt = parseInt(r.cnt, 10) || 0;
+        const qty = parseInt(r.qty, 10) || 0;
+        if (r.estAgent) {
+            if (r.aUnLivrable) { cur.agentsAvec += cnt; cur.qtyAgentsAvec += qty; }
+            else { cur.agentsSans += cnt; }
+        } else {
+            cur.humains += cnt;
+            cur.qtyHumains += qty;
+        }
+        comptes.set(r.actionId, cur);
+    });
+    const vide = { humains: 0, qtyHumains: 0, agentsAvec: 0, qtyAgentsAvec: 0, agentsSans: 0 };
+    actions.forEach(function (a) { out.set(a.id, compteSelonPolitique(comptes.get(a.id) || vide, a)); });
+    return out;
+}
+
 function donneesBulles() {
     return new Promise(function (resolve, reject) {
         const fauxRes = {
