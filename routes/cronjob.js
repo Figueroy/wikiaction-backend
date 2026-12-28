@@ -19,4 +19,26 @@ router.post("/sendActionReminders", cronController.sendActionReminders);
 // protege par le meme en-tete "Pass <CRON_SECRET>" ; ?dry=1 pour simuler sans envoyer.
 router.post("/flushEmails", cronAuth, cronController.flushEmails);
 
+// Recalcul de la credibilite des comptes : part des engagements HONORES (valides) sur
+// les six derniers mois, lissage (h+1)/(t+1), 1 si aucune donnee dans la fenetre.
+// Protege par le meme en-tete que les autres taches ; ?dry=1 simule sans ecrire.
+// Sert a corriger la derive des anciens scores (increment +0,1 sans plafond) sans
+// acces a la base : c'est la seule facon de recalculer la production.
+router.post("/credibilite", cronAuth, async (req, res) => {
+    try {
+        const { recalculerTous } = require("../helpers/credibilite");
+        const simulation = String(req.query.dry || "") === "1";
+        const r = await recalculerTous({ appliquer: !simulation });
+        res.json({
+            ok: true,
+            mode: simulation ? "simulation" : "applique",
+            total: r.total,
+            distribution: r.distribution,
+            changements: r.changements.length,
+        });
+    } catch (e) {
+        res.status(500).json({ ok: false, message: e.message });
+    }
+});
+
 module.exports = router;
