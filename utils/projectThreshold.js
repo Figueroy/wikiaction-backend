@@ -334,4 +334,37 @@ function aggregateProjectProgress(actions, mode, options) {
     return aggregateRows(computeActionsProgress(actions, options).actions, mode);
 }
 
-module.exports = { calculateProjectThreshold, getProjectProgress, getChildContribution, computeActionsProgress, getActionsProgress, aggregateRows, aggregateProjectProgress };
+/**
+ * Engagement courant d'une action, selon les MEMES regles que l'affichage.
+ *
+ * ⛔ Raison d'etre : les notifications de palier (50/95/100 %) calculaient leur total
+ * a part — nombre de `userId` distincts, ou `SUM(quantity)` — donc SANS les exclusions
+ * (courriel non verifie, comptes simules, agent sans livrable) et SANS la ponderation
+ * par la credibilite. Consequences observees : un courriel « seuil atteint » pouvait
+ * partir alors que l'ecran annoncait 47 %, et un compte non verifie pouvait declencher
+ * une notification a lui seul. Une seule source de verite : cette fonction, qui passe
+ * par `computeActionsProgress` (donc par `engagementCompte` et par le drapeau
+ * `SEUIL_PONDERE`).
+ */
+async function engagementCourant(actionId, options) {
+    const action = await models.Action.findByPk(actionId, {
+        include: [
+            {
+                model: models.UserAction,
+                separate: true,
+                attributes: ["quantity", "livrable", "validatedAt"],
+                include: [
+                    {
+                        model: models.User,
+                        attributes: ["credibilityScore", "emailVerified", "simule", "isBot"],
+                    },
+                ],
+            },
+        ],
+    });
+    if (!action) return 0;
+    const [ligne] = computeActionsProgress([action], options || {});
+    return ligne ? ligne.engaged : 0;
+}
+
+module.exports = { calculateProjectThreshold, getProjectProgress, getChildContribution, computeActionsProgress, getActionsProgress, aggregateRows, aggregateProjectProgress, engagementCourant };

@@ -1,5 +1,8 @@
 const models = require("../models");
 const emailQueue = require("../helpers/emailQueue");
+// Palier de notification : le MEME calcul que l'affichage (exclusions + ponderation),
+// sinon un courriel « seuil atteint » peut partir alors que l'ecran annonce 47 %.
+const { engagementCourant } = require("../utils/projectThreshold");
 const {
     sendActionSignConfirmationEmail,
     sendThresholdNotificationEmail,
@@ -114,24 +117,9 @@ async function signOrUnsignActions(req, res) {
             const action = actionsMap.get(actionId);
             if (!action) continue;
 
-            // Calculate current engagement for notifications
-            let current;
-            if (action.engagementUnit) {
-                const sumResult = await models.UserAction.findOne({
-                    where: { actionId },
-                    attributes: [[models.Sequelize.fn('COALESCE', models.Sequelize.fn('SUM', models.Sequelize.col('quantity')), 0), 'totalQty']],
-                    raw: true
-                });
-                current = sumResult ? parseInt(sumResult.totalQty) : 0;
-            } else {
-                const userActions = await models.UserAction.findAll({
-                    where: { actionId },
-                    attributes: ["userId"],
-                    raw: true,
-                });
-                const uniqueUserIds = [...new Set(userActions.map((ua) => ua.userId))];
-                current = uniqueUserIds.length;
-            }
+            // Engagement courant pour les paliers : meme calcul que l'affichage
+            // (comptes exclus, agents, ponderation par la credibilite).
+            const current = await engagementCourant(actionId);
             const { peopleNeeded, peopleThreshold, title, start, projectId } =
                 action;
 
@@ -396,13 +384,18 @@ async function signByEmail(req, res) {
             user.email, user.username, action.title, user.language, action.projectId
         );
         
+        // Destinataires : les comptes engagés sur cette action (inchangé).
         const currentSigners = await models.UserAction.findAll({
             where: { actionId },
             attributes: ["userId"],
             raw: true,
         });
         const uniqueUserIds = [...new Set(currentSigners.map(ua => ua.userId))];
-        const current = uniqueUserIds.length;
+
+        // Palier : MEME calcul que l'affichage. L'ancien comptage (nombre d'utilisateurs
+        // distincts) ignorait les exclusions et la ponderation, donc pouvait notifier un
+        // palier que l'écran ne montrait pas.
+        const current = await engagementCourant(actionId);
         
         const { peopleNeeded, peopleThreshold, title, start, projectId } = action;
         const threshold50 = Math.floor(peopleNeeded * 0.5);
