@@ -13,7 +13,7 @@
     "check:portee": "eslint controllers helpers routes models utils"
   },
   "author": "SaadBinMasood",
-  "license": "ISC",
+  "license": "AGPL-3.0-or-later",
   "description": "",
   "dependencies": {
     "bcrypt": "^5.1.1",
