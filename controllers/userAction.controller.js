@@ -743,11 +743,16 @@ async function validateAction(req, res) {
         targetUA.validatedAt = new Date();
         await targetUA.save();
 
-        // Boost credibility score of the validated user
-        const targetUser = await models.User.findByPk(targetUserId);
-        if (targetUser) {
-            targetUser.credibilityScore = (targetUser.credibilityScore || 1.0) + 0.1;
-            await targetUser.save();
+        // Le score de credibilite n'est PAS incremente : il se calcule.
+        // Definition arretee avec Andre (2026-12-28) : part des engagements HONORES
+        // (valides) sur les six derniers mois. L'ancien « +0,1 » produisait des valeurs
+        // que plus personne ne pouvait expliquer ; voir helpers/credibilite.js.
+        try {
+            await require("../helpers/credibilite").recalculerUtilisateur(targetUserId);
+        } catch (e) {
+            // Une validation ne doit jamais echouer parce que le recalcul a echoue :
+            // on trace et on continue (le score sera remis a jour par le script).
+            console.error("recalcul credibilite impossible:", e.message);
         }
 
         return res.status(200).json({

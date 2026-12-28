@@ -197,9 +197,29 @@ function engagementCompte(ua, demo, action) {
 
 function computeActionsProgress(actions, options) {
     const demo = Boolean(options && options.demo);
+    // Ponderation par la credibilite : ETEINTE par defaut.
+    // Andre a arrete la regle (credibilite = part des engagements honores sur six mois),
+    // mais basculer le seuil sur le pondere fait BAISSER toutes les progressions
+    // (mesure du 28/12 : moyenne des coefficients 0,70, soit environ -30 % sur le
+    // catalogue). On l'active donc par etape : SEUIL_PONDERE=true, apres avoir aligne
+    // les agregats SQL de listData/bubbleData et les notifications de palier, qui
+    // comptent encore a l'unite. Sinon l'ecran et la decision de lancement diraient
+    // deux choses differentes.
+    const pondere = options && options.pondere !== undefined
+        ? Boolean(options.pondere)
+        : process.env.SEUIL_PONDERE === "true";
     const rows = (actions || []).map((a) => {
         const uas = (a.UserActions || []).filter((ua) => engagementCompte(ua, demo, a));
-        const engaged = uas.reduce((s, ua) => s + (a.engagementUnit ? (ua.quantity || 1) : 1), 0);
+        // Poids d'un engagement : la quantite si l'action compte en unites, fois le
+        // coefficient de credibilite quand la ponderation est active. Un coefficient
+        // absent vaut 1 (neutre) ; 0 n'arrive jamais avec la formule lissee.
+        const poids = (ua) => {
+            const base = a.engagementUnit ? (ua.quantity || 1) : 1;
+            if (!pondere) return base;
+            const s = ua && ua.User ? ua.User.credibilityScore : undefined;
+            return base * (s === null || s === undefined || !Number.isFinite(Number(s)) ? 1 : Number(s));
+        };
+        const engaged = uas.reduce((s, ua) => s + poids(ua), 0);
         const needed = a.peopleNeeded || 0;
         // 'active' est une valeur historique des scripts de retrofit = '1' (immediat)
         const immediate = a.actB4Threshold === '1' || a.actB4Threshold === 'active';
