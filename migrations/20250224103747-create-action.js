@@ -11,11 +11,14 @@ module.exports = {
             projectId: {
                 type: Sequelize.UUID,
                 allowNull: false,
-                references: {
-                    model: "Projects", // References the Projects table
-                    key: "id",
-                    onDelete: "CASCADE", // Add cascading delete
-                },
+                // ⛔ La clé étrangère vers Projects n'est PAS posée ici : à cette date,
+                // la migration qui crée `Projects` (20250224104514) n'est pas encore
+                // passée. La contrainte est ajoutée par
+                // `20250224104600-add-action-project-fk.js`, après la création de la
+                // table. Sur une base neuve, cette migration échouait avec
+                // « relation "Projects" does not exist » : l'installation autonome
+                // était donc impossible. Sur une base existante, ce changement est
+                // sans effet (la migration est déjà enregistrée comme appliquée).
             },
             title: {
                 type: Sequelize.TEXT, // Matches frontend string type

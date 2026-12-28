@@ -86,18 +86,62 @@ const PROVIDERS_NON_ECRITS = {
     scaleway: "adaptateur Scaleway TEM non écrit (recherche doc en cours)",
 };
 
+// Adaptateur SMTP générique — celui d'une installation autonome.
+//
+// Pourquoi : sur un serveur qu'on héberge soi-même, on n'a en général pas de
+// compte Brevo, mais on a un serveur SMTP (celui de son hébergeur, un Postfix
+// local, ou un attrape-courriel de test comme Mailpit). Sans cet adaptateur, une
+// installation autonome ne peut ni vérifier une adresse ni confirmer un
+// engagement : le site fonctionne, mais personne ne peut s'inscrire.
+//
+//   SMTP_HOST       hôte du serveur SMTP (ex. mailpit, localhost, smtp.example.org)
+//   SMTP_PORT       port (défaut 587 ; 1025 pour Mailpit, 465 en TLS implicite)
+//   SMTP_SECURE     on | off — on = TLS implicite dès la connexion (port 465)
+//   SMTP_USER       utilisateur (facultatif : sans lui, aucun AUTH n'est tenté)
+//   SMTP_PASSWORD   mot de passe
+function adaptateurSmtp() {
+    const nodemailer = require("nodemailer");
+    const transport = nodemailer.createTransport({
+        host: process.env.SMTP_HOST,
+        port: Number(process.env.SMTP_PORT || 587),
+        secure: /^(1|true|on|oui|yes)$/i.test(String(process.env.SMTP_SECURE || "off")),
+        ...(process.env.SMTP_USER
+            ? { auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD } }
+            : {}),
+    });
+    return {
+        name: "smtp",
+        suiviDesactivableParMessage: true,
+        async send(m) {
+            const info = await transport.sendMail({
+                from: `"${m.from.name}" <${m.from.email}>`,
+                to: m.to,
+                subject: m.subject,
+                html: m.html,
+                ...(m.text ? { text: m.text } : {}),
+                ...(m.headers ? { headers: m.headers } : {}),
+            });
+            return { id: (info && info.messageId) || null };
+        },
+    };
+}
+
 function chargerAdaptateur() {
     if (PROVIDER === "brevo") {
         if (!process.env.BREVO_API_KEY) return null; // pas de clé : on n'envoie pas, on journalise
         return adaptateurBrevo();
     }
+    if (PROVIDER === "smtp") {
+        if (!process.env.SMTP_HOST) return null; // pas d'hôte : on n'envoie pas, on journalise
+        return adaptateurSmtp();
+    }
     if (PROVIDERS_NON_ECRITS[PROVIDER]) {
         throw new Error(
             `EMAIL_PROVIDER="${PROVIDER}" : ${PROVIDERS_NON_ECRITS[PROVIDER]}. ` +
-            `Adaptateurs disponibles : brevo.`
+            `Adaptateurs disponibles : brevo, smtp.`
         );
     }
-    throw new Error(`EMAIL_PROVIDER="${PROVIDER}" inconnu (attendu : brevo, mailjet, scaleway).`);
+    throw new Error(`EMAIL_PROVIDER="${PROVIDER}" inconnu (attendu : brevo, smtp, mailjet, scaleway).`);
 }
 
 let adaptateur = null;

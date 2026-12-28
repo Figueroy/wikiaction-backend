@@ -10,7 +10,12 @@
     "test:compteurs": "node tests/compteurs-simules.test.cjs && node tests/agents.test.cjs",
     "dev": "nodemon index.js",
     "start": "node index.js",
-    "check:portee": "eslint controllers helpers routes models utils"
+    "check:portee": "eslint controllers helpers routes models utils",
+    "db:migrate": "sequelize-cli db:migrate",
+    "db:migrate:undo": "sequelize-cli db:migrate:undo",
+    "demo:seed": "node seeds/demo.js",
+    "demo:reset": "node seeds/demo.js --force",
+    "db:init": "node tools/init-db.js"
   },
   "author": "SaadBinMasood",
   "license": "AGPL-3.0-or-later",
@@ -33,6 +38,7 @@
   },
   "devDependencies": {
     "eslint": "^8.57.1",
-    "nodemon": "^3.1.9"
+    "nodemon": "^3.1.9",
+    "sequelize-cli": "^6.6.3"
   }
 }
