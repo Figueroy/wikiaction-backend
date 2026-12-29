@@ -648,6 +648,14 @@ Primary language is French, with full support for English, Spanish, Italian, and
 ## Current Statistics
 - ${projectCount} published projects
 
+## Agent access (MCP)
+A read-only MCP server is provided in the repository under \`mcp/\` (no dependencies,
+Node.js 18+). It exposes four tools: list projects, search actions, read one project,
+read a project's progress. It never writes: an agent must not create the illusion of
+human mobilization. Bot accounts (\`isBot\`) only count toward a threshold when the
+action accepts agents AND the engagement carries a deliverable.
+Reference: https://github.com/Figueroy/wikiaction-backend/tree/main/mcp
+
 ## Bot accounts
 Accounts may be flagged as bots (\`isBot\` on the user). Bot accounts can sign up, engage in
 actions and create projects like any other account; the flag exempts them from the
