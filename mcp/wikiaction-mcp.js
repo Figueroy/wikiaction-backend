@@ -262,6 +262,8 @@ async function traiter(msg) {
 }
 
 let tampon = "";
+let enCours = 0;          // requêtes en vol : ne pas quitter avant d'y avoir répondu
+let entreesFermees = false;
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (bloc) => {
     tampon += bloc;
@@ -273,9 +275,16 @@ process.stdin.on("data", (bloc) => {
         let msg;
         try { msg = JSON.parse(ligne); }
         catch (e) { erreur(null, -32700, "JSON invalide"); continue; }
-        Promise.resolve(traiter(msg)).catch((e) => erreur(msg.id ?? null, -32603, e.message));
+        enCours++;
+        Promise.resolve(traiter(msg))
+            .catch((e) => erreur(msg.id ?? null, -32603, e.message))
+            .finally(() => { enCours--; if (entreesFermees && enCours === 0) process.exit(0); });
     }
 });
-process.stdin.on("end", () => process.exit(0));
+process.stdin.on("end", () => {
+    entreesFermees = true;
+    if (enCours === 0) process.exit(0);
+    // sinon : la dernière réponse part, puis finally() termine le processus.
+});
 
 module.exports = { executer, OUTILS };
