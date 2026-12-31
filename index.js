@@ -102,6 +102,26 @@ require("./helpers/vitrine")
     .then(() => console.log("Table Settings prete (vitrine publique)"))
     .catch((e) => console.error("Table Settings :", e.message));
 
+// Remise a l'heure des dates d'engagements SIMULES (catalogue d'exemples).
+// Sans ca, le catalogue affiche une activite arretee au 18 septembre 2026 alors
+// que les fiches ont ete modifiees jusqu'en novembre : le site paraissait mort.
+// Uniquement des comptes `simule = true`, jamais un compte reel. Decalage global :
+// la forme de l'historique est conservee, la derniere signature tombe aujourd'hui.
+// Ne rejoue pas si les dates ont moins de 7 jours (voir helpers/datesSimulees.js).
+if (process.env.DATES_SIMULEES_AUTO !== "false") {
+    setTimeout(async () => {
+        try {
+            const d = require("./helpers/datesSimulees");
+            const r = await d.decalerVersAujourdhui({ appliquer: true });
+            console.log("[dates simulees]", JSON.stringify(r));
+            if (r.action === "decale") await d.marquerApplique(r);
+        } catch (e) {
+            console.error("[dates simulees] echec :", e.message);
+        }
+    }, 30000);
+}
+
+
 // Vidage automatique de la file des courriels de palier.
 // Le backend s'en charge lui-meme (toutes les 3 min, lot de 5) : le planificateur
 // externe n'a donc AUCUN secret a detenir, il ne sert qu'a garder le service eveille.

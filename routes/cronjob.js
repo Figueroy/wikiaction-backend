@@ -41,4 +41,22 @@ router.post("/credibilite", cronAuth, async (req, res) => {
     }
 });
 
+// Remise a l'heure des dates d'engagements SIMULES (catalogue d'exemples).
+// Decalage global : la forme de l'historique est conservee, la derniere signature
+// tombe aujourd'hui. Ne touche QUE les comptes `simule = true`.
+// ?dry=1 pour simuler, ?forcer=1 pour ignorer le garde-fou des 7 jours.
+router.post("/dates-simulees", cronAuth, async (req, res) => {
+    try {
+        const d = require("../helpers/datesSimulees");
+        const simulation = String(req.query.dry || "") === "1";
+        const forcer = String(req.query.forcer || "") === "1";
+        const etat = await d.etatDates();
+        const r = await d.decalerVersAujourdhui({ appliquer: !simulation, forcer });
+        if (!simulation && r.action === "decale") await d.marquerApplique(r);
+        res.json({ ok: r.ok, etatAvant: etat, ...r });
+    } catch (e) {
+        res.status(500).json({ ok: false, message: e.message });
+    }
+});
+
 module.exports = router;
